@@ -74,6 +74,33 @@ fi
 mkdir -p "${TARGET}/Data"
 touch "${TARGET}/Data/disable_update_checks.flag"
 
+# Registro de las acciones en la lista de REAPER via Scripts/__startup.lua.
+# Se anade un bloque marcado e idempotente; no se toca el contenido existente.
+STARTUP="${REAPER_RESOURCE}/Scripts/__startup.lua"
+MARK="-- >>> ReaAssistant Pro"
+if ! grep -qF "${MARK}" "${STARTUP}" 2>/dev/null; then
+  if [ -f "${STARTUP}" ]; then
+    cp -a "${STARTUP}" "${STARTUP}.bak-reaassistant-$(date +%s)"
+  fi
+  cat >> "${STARTUP}" <<'LUA'
+
+-- >>> ReaAssistant Pro (registro de acciones del fork) >>>
+do
+  local base = reaper.GetResourcePath() .. "/Scripts/ReaAssistant_Pro/"
+  for _, name in ipairs({ "ReaAssistant_Pro.lua", "Migrate_From_Upstream.lua" }) do
+    local path = base .. name
+    local f = io.open(path, "r")
+    if f then
+      f:close()
+      reaper.AddRemoveReaScript(true, 0, path, true)
+    end
+  end
+end
+-- <<< ReaAssistant Pro <<<
+LUA
+  echo "==> Registro de acciones anadido a Scripts/__startup.lua (se aplica al reiniciar REAPER)."
+fi
+
 if [ "${WITH_VENV}" -eq 1 ]; then
   echo "==> Instalando entorno Python (.venv) y ejecutando autoprueba..."
   ( cd "${TARGET}" && ./setup.sh )

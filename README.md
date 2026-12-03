@@ -80,9 +80,12 @@ Para desinstalar:
 
    El script crea `.venv/`, instala `requirements.txt` y verifica `audio_ears.py` con un WAV de prueba.
 
-3. En REAPER: `Actions > Show action list > New action > Load ReaScript...` y selecciona
-   `ReaAssistant_Pro.lua`.
-4. Al primer arranque, configura tu proveedor y modelo en *Settings*.
+3. Reinicia REAPER. El instalador añade un bloque a `Scripts/__startup.lua` que registra
+   las acciones automáticamente; en la lista de acciones aparecerán
+   `Script: ReaAssistant_Pro.lua` y `Script: Migrate_From_Upstream.lua`.
+   Si vienes de ReaAssist y quieres reutilizar tu clave, ejecuta primero
+   `Migrate_From_Upstream.lua`.
+4. Al primer arranque, configura tu proveedor y modelo en *Settings* (o pega tu API key).
 5. (Opcional) Abre el visor local:
 
    ```bash
