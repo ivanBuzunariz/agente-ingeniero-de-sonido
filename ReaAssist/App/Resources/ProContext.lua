@@ -615,6 +615,24 @@ local function collect_sends(tr)
   return sends
 end
 
+local function scan_custom_fx_chains()
+  local chains = {}
+  local root = rawget(_G, "REAASSISTANT_PRO_ROOT") or (RA and RA.PACKAGE_DIR) or ""
+  if root == "" or not reaper.EnumerateFiles then return chains end
+  local dir = root .. "FXChains"
+  local idx = 0
+  while true do
+    local fname = reaper.EnumerateFiles(dir, idx)
+    if not fname then break end
+    if fname:lower():match("%.rfxchain$") then
+      chains[#chains + 1] = fname:gsub("%.RfxChain$", ""):gsub("%.rfxchain$", "")
+    end
+    idx = idx + 1
+  end
+  table.sort(chains)
+  return chains
+end
+
 function ProContext.collect_project_state(proj)
   proj = proj or 0
   local cursor = reaper.GetCursorPositionEx(proj) or 0
@@ -695,6 +713,7 @@ function ProContext.collect_project_state(proj)
     installed_plugins_linux = {
       counts = plugin_cache.counts,
       instruments = plugin_cache.instruments,
+      custom_fx_chains = scan_custom_fx_chains(),
       by_topology = plugin_cache.by_topology,
     },
   }

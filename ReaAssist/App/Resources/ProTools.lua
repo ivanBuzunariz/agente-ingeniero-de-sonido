@@ -365,12 +365,15 @@ function ProTools.insert_notes(take, notes, humanize_opts)
 end
 
 -- Genera una progresion de acordes con Voice Leading en rango C3-B3 (Manual Parte III)
+-- Soporta bars (repite ciclicamente la progresion) y rhythm ("boom_bap"|"stab"|"pad"|"block")
 function ProTools.insert_chord_progression(track_ref, opts)
   opts = opts or {}
   local chords    = opts.chords or { "Cm9", "Abmaj7", "Fm9", "G7" }
   local start_qn  = tonumber(opts.start_qn) or 0
   local beats_per = tonumber(opts.beats_per_chord) or 4
-  local total_qn  = #chords * beats_per
+  local rhythm    = tostring(opts.rhythm or "block"):lower()
+  local total_slots = opts.bars and math.max(1, math.floor((tonumber(opts.bars) * 4) / beats_per)) or #chords
+  local total_qn  = total_slots * beats_per
   local item, take = ProTools.create_midi_item(track_ref, start_qn, total_qn, opts.name or "Chords")
 
   local prev = nil
@@ -380,23 +383,49 @@ function ProTools.insert_chord_progression(track_ref, opts)
   local base_vel = tonumber(opts.velocity) or 82
   local strum_qn = (tonumber(opts.strum_ms) or 12) / 1000.0 * ((reaper.Master_GetTempo() or 120) / 60.0)
 
-  for idx, sym in ipairs(chords) do
+  for slot = 1, total_slots do
+    local sym = chords[((slot - 1) % #chords) + 1]
     local voiced = ProTools.voice_lead_chord(prev, sym, min_midi, max_midi)
     prev = voiced
-    local chord_qn = start_qn + (idx - 1) * beats_per
-    for vi, pitch in ipairs(voiced) do
-      notes[#notes + 1] = {
-        pitch = pitch,
-        start_qn = chord_qn + (vi - 1) * strum_qn,
-        len_qn = math.max(0.25, beats_per - 0.08),
-        vel = base_vel + (vi == 1 and 6 or 0),
+    local chord_qn = start_qn + (slot - 1) * beats_per
+
+    local hits
+    if rhythm == "boom_bap" or rhythm == "boombap" or rhythm == "jazz" or rhythm == "rap" then
+      -- Ritmo sincopado estilo Rhodes/sample Boom Bap: golpe principal + contratiempo + ghost chord
+      hits = {
+        { offset = 0.0,  len = math.min(1.6, beats_per - 0.1), vel_delta = 4 },
+        { offset = 2.5,  len = math.min(0.9, beats_per - 2.55), vel_delta = -6 },
       }
+      if slot % 2 == 0 and beats_per >= 4 then
+        hits[#hits + 1] = { offset = 3.5, len = 0.42, vel_delta = -16 }
+      end
+    elseif rhythm == "stab" or rhythm == "syncopated" then
+      hits = {
+        { offset = 0.5, len = 0.65, vel_delta = 6 },
+        { offset = 2.5, len = 0.75, vel_delta = 0 },
+      }
+    else
+      -- "block" o "pad": acorde sostenido completo
+      hits = { { offset = 0.0, len = math.max(0.25, beats_per - 0.08), vel_delta = 0 } }
+    end
+
+    for _, h in ipairs(hits) do
+      if h.offset < beats_per and h.len > 0.05 then
+        for vi, pitch in ipairs(voiced) do
+          notes[#notes + 1] = {
+            pitch = pitch,
+            start_qn = chord_qn + h.offset + (vi - 1) * strum_qn,
+            len_qn = h.len,
+            vel = math.max(25, math.min(125, base_vel + h.vel_delta + (vi == 1 and 6 or 0))),
+          }
+        end
+      end
     end
   end
 
   ProTools.insert_notes(take, notes, {
     vel_jitter = tonumber(opts.vel_jitter) or 6,
-    timing_ms = tonumber(opts.timing_ms) or 8,
+    timing_ms = tonumber(opts.timing_ms) or 10,
   })
   return item, take
 end
@@ -408,11 +437,13 @@ function ProTools.insert_bassline(track_ref, opts)
   local start_qn  = tonumber(opts.start_qn) or 0
   local beats_per = tonumber(opts.beats_per_chord) or 4
   local style     = tostring(opts.style or "trap"):lower()
-  local total_qn  = #chords * beats_per
+  local total_slots = opts.bars and math.max(1, math.floor((tonumber(opts.bars) * 4) / beats_per)) or #chords
+  local total_qn  = total_slots * beats_per
   local item, take = ProTools.create_midi_item(track_ref, start_qn, total_qn, opts.name or "Bass / 808")
 
   local notes = {}
-  for idx, sym in ipairs(chords) do
+  for idx = 1, total_slots do
+    local sym = chords[((idx - 1) % #chords) + 1]
     local root_pc = ProTools.parse_chord_symbol(sym)
     -- Rango C1-B2 (36 = C2; bajar a 28..43 segun fundamental para peso subgrave 40-70 Hz)
     local pitch = 36 + root_pc
@@ -571,6 +602,28 @@ function ProTools.insert_drum_pattern(track_ref, opts)
         notes[#notes + 1] = { pitch = CHH, start_qn = b0 + s * 0.5, len_qn = 0.18, vel = (s % 2 == 0) and 105 or 66 }
       end
     end
+  end
+
+  local dropout_beats = tonumber(opts.dropout_last_beats) or 0
+  local variation = tostring(opts.variation or "normal"):lower()
+  if variation == "chorus" or variation == "hook" then
+    for bar = 0, bars - 1 do
+      local b0 = start_qn + bar * 4
+      notes[#notes + 1] = { pitch = CLAP, start_qn = b0 + 1.0, len_qn = 0.2, vel = 96 }
+      notes[#notes + 1] = { pitch = CLAP, start_qn = b0 + 3.0, len_qn = 0.2, vel = 102 }
+      notes[#notes + 1] = { pitch = OHH,  start_qn = b0 + 1.5, len_qn = 0.3, vel = 76 }
+    end
+  end
+
+  if dropout_beats > 0 then
+    local cutoff_qn = start_qn + total_qn - dropout_beats
+    local filtered = {}
+    for _, n in ipairs(notes) do
+      if (n.start_qn or 0) < cutoff_qn - 0.01 then
+        filtered[#filtered + 1] = n
+      end
+    end
+    notes = filtered
   end
 
   ProTools.insert_notes(take, notes, {
@@ -1404,6 +1457,201 @@ function ProTools.insert_drum_fill(track_ref, opts)
   }
   ProTools.insert_notes(take, notes, { vel_jitter = 4, timing_ms = 8 })
   return item, take
+end
+
+-- -----------------------------------------------------------------------------
+-- 5C. CADENAS DE SONIDO CURADAS (.RfxChain / Presets), AUTOMATIZACION Y LYRIA
+-- -----------------------------------------------------------------------------
+
+-- Carga una cadena .RfxChain guardada en ReaAssist/FXChains/ o ~/.config/REAPER/FXChains/
+function ProTools.load_fx_chain(track_ref, chain_name)
+  local tr = resolve_track(track_ref)
+  if not tr then error("load_fx_chain: pista no encontrada", 0) end
+  local cname = tostring(chain_name or ""):match("^%s*(.-)%s*$")
+  if cname == "" then return -1 end
+  if not cname:lower():match("%.rfxchain$") then
+    cname = cname .. ".RfxChain"
+  end
+  local sep = package.config:sub(1, 1)
+  local root = rawget(_G, "REAASSISTANT_PRO_ROOT") or (RA and RA.PACKAGE_DIR) or ""
+  local candidates = {}
+  if root ~= "" then
+    candidates[#candidates + 1] = root .. "FXChains" .. sep .. cname
+  end
+  local res = reaper.GetResourcePath and reaper.GetResourcePath() or ""
+  if res ~= "" then
+    candidates[#candidates + 1] = res .. sep .. "FXChains" .. sep .. "ReaAssistant_Pro" .. sep .. cname
+    candidates[#candidates + 1] = res .. sep .. "FXChains" .. sep .. cname
+  end
+  for _, full_path in ipairs(candidates) do
+    local f = io.open(full_path, "rb")
+    if f then
+      f:close()
+      local idx = reaper.TrackFX_AddByName(tr, full_path, false, -1)
+      if idx and idx >= 0 then return idx, full_path end
+    end
+  end
+  return -1, nil
+end
+
+-- Aplica una cadena de sonido curada (instrumento VSTi + moldeado + caracter analogico + EQ)
+-- preset_id: "boombap_drums" | "perc_top" | "boombap_bass" | "trap_808" |
+--            "boombap_rhodes" | "dark_pad" | "lofi_lead" | "pluck_arp"
+function ProTools.apply_sound_preset(track_ref, preset_id)
+  local tr = resolve_track(track_ref)
+  if not tr then error("apply_sound_preset: pista no encontrada", 0) end
+  local pid = tostring(preset_id or "boombap_rhodes"):lower()
+
+  -- 1. Si el usuario guardo una cadena .RfxChain personalizada con ese nombre, priorizarla
+  local custom_idx = ProTools.load_fx_chain(tr, pid)
+  if custom_idx and custom_idx >= 0 then
+    return { instrument_idx = custom_idx, source = "rfxchain", preset = pid }
+  end
+
+  local function try_inst(preferred_list, fallback_role)
+    for _, name in ipairs(preferred_list or {}) do
+      local idx = ProTools.add_fx_by_name(tr, name, { optional = true })
+      if idx and idx >= 0 then return idx, name end
+    end
+    return ProTools.add_best_fx_for_role(tr, fallback_role or "synth_instrument")
+  end
+
+  local inst_idx, inst_name
+  if pid == "boombap_drums" or pid == "drums" then
+    inst_idx, inst_name = try_inst({ "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
+    ProTools.add_best_fx_for_role(tr, "comp_vca", { reuse_existing = true })
+    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.add_best_fx_for_role(tr, "clipper", { reuse_existing = true })
+  elseif pid == "perc_top" or pid == "percussion" then
+    inst_idx, inst_name = try_inst({ "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
+    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
+    ProTools.add_best_fx_for_role(tr, "comp_vca", { reuse_existing = true })
+  elseif pid == "boombap_bass" or pid == "sub_bass" or pid == "bass" then
+    inst_idx, inst_name = try_inst({ "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
+    ProTools.shape_synth_sound(tr, inst_idx, "bass")
+    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
+  elseif pid == "trap_808" or pid == "808" then
+    inst_idx, inst_name = try_inst({ "VST3i: Surge XT (Surge Synth Team) (2->6ch)", "VSTi: ReaSynth (Cockos)" }, "synth_instrument")
+    ProTools.shape_synth_sound(tr, inst_idx, "sub")
+    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.add_best_fx_for_role(tr, "clipper", { reuse_existing = true })
+  elseif pid == "dark_pad" or pid == "pad" then
+    inst_idx, inst_name = try_inst({ "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
+    ProTools.shape_synth_sound(tr, inst_idx, "pad")
+    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
+  elseif pid == "lofi_lead" or pid == "melody_lead" or pid == "lead" then
+    inst_idx, inst_name = try_inst({ "VST3i: Surge XT (Surge Synth Team) (2->6ch)", "VST3i: Dexed (Digital Suburban)" }, "synth_instrument")
+    ProTools.shape_synth_sound(tr, inst_idx, "lead")
+    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
+  elseif pid == "pluck_arp" or pid == "arp" or pid == "pluck" then
+    inst_idx, inst_name = try_inst({ "VST3i: Dexed (Digital Suburban)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
+    ProTools.shape_synth_sound(tr, inst_idx, "pluck")
+    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
+  else
+    -- "boombap_rhodes" / "vintage_keys" / "keys"
+    inst_idx, inst_name = try_inst({ "VST3i: Dexed (Digital Suburban)", "VST3i: DecentSampler (Decidedly)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
+    ProTools.shape_synth_sound(tr, inst_idx, "keys")
+    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
+  end
+
+  return { instrument_idx = inst_idx, instrument = inst_name, source = "curated_chain", preset = pid }
+end
+
+-- Automatiza un barrido de filtro pasa-bajos (LPF) en ReaEQ entre start_bar y end_bar
+-- Ideal para abrir el Intro -> Estrofa (from_norm=0.25 -> to_norm=0.95) o cerrar en el Puente
+function ProTools.automate_filter_sweep(track_ref, opts)
+  local tr = resolve_track(track_ref)
+  if not tr then error("automate_filter_sweep: pista no encontrada", 0) end
+  opts = opts or {}
+  local eq_idx = ProTools.add_fx_by_name(tr, "VST: ReaEQ (Cockos)", { reuse_existing = true })
+  -- Banda 4 de ReaEQ: indice de frecuencia (suele ser param 9: Freq-High Shelf / LPF)
+  local param_idx = ProTools.find_fx_param(tr, eq_idx, "freq-high") or 9
+  local env = reaper.GetFXEnvelope(tr, eq_idx, param_idx, true)
+  if type(env) ~= "userdata" then return false end
+
+  local start_bar = math.max(1, tonumber(opts.start_bar) or 1)
+  local end_bar   = math.max(start_bar + 1, tonumber(opts.end_bar) or (start_bar + 4))
+  local from_val  = tonumber(opts.from_norm) or 0.25
+  local to_val    = tonumber(opts.to_norm) or 0.95
+
+  local t0 = reaper.TimeMap2_QNToTime(0, (start_bar - 1) * 4)
+  local t1 = reaper.TimeMap2_QNToTime(0, (end_bar - 1) * 4)
+  reaper.InsertEnvelopePoint(env, t0, from_val, 0, 0, false, true)
+  reaper.InsertEnvelopePoint(env, t1, to_val, 0, 0, false, true)
+  reaper.Envelope_SortPoints(env)
+  return true
+end
+
+-- Genera un sample/stem musical con Google Lyria (audio_samples.py) y lo importa en la pista
+-- opts = { prompt = "dusty jazz rhodes loop, 87 bpm, C minor", start_qn = 0, name = "Sample", model = "lyria-3-clip-preview" }
+function ProTools.generate_sample(track_ref, opts)
+  local tr = resolve_track(track_ref)
+  if not tr then error("generate_sample: pista no encontrada", 0) end
+  opts = opts or {}
+  local prompt = tostring(opts.prompt or ""):match("^%s*(.-)%s*$")
+  if prompt == "" then return { ok = false, error = "Prompt vacio para generate_sample" } end
+
+  local sep = package.config:sub(1, 1)
+  local root = rawget(_G, "REAASSISTANT_PRO_ROOT") or (RA and RA.PACKAGE_DIR) or ""
+  local data_dir = rawget(_G, "REAASSISTANT_PRO_DATA_DIR") or (root .. "Data" .. sep)
+  local py_bin = root .. ".venv" .. sep .. "bin" .. sep .. "python"
+  local py_f = io.open(py_bin, "rb")
+  if py_f then py_f:close() else py_bin = "python3" end
+  local script_path = root .. "audio_samples.py"
+
+  local ns = (CFG and CFG.EXT_NS) or "reaassistant_pro"
+  local api_key = reaper.GetExtState(ns, "api_key_google") or ""
+  if api_key == "" then
+    api_key = reaper.GetExtState("ReaAssist", "api_key_google") or ""
+  end
+  if api_key == "" then
+    return { ok = false, error = "No se encontro api_key_google configurada en REAPER." }
+  end
+
+  local slug = tostring(opts.name or "lyria_sample"):lower():gsub("[^a-z0-9]+", "_"):sub(1, 32)
+  local out_dir = data_dir .. "Samples"
+  if reaper.RecursiveCreateDirectory then reaper.RecursiveCreateDirectory(out_dir, 0) end
+  local out_path = out_dir .. sep .. slug .. "_" .. tostring(os.time()) .. ".mp3"
+  local model = tostring(opts.model or "lyria-3-clip-preview")
+
+  local function sq(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
+  local cmd = "GEMINI_API_KEY=" .. sq(api_key)
+    .. " " .. sq(py_bin) .. " " .. sq(script_path)
+    .. " --prompt " .. sq(prompt)
+    .. " --out " .. sq(out_path)
+    .. " --model " .. sq(model)
+
+  if not reaper.ExecProcess then
+    return { ok = false, error = "reaper.ExecProcess no disponible." }
+  end
+  local raw_out = reaper.ExecProcess(cmd, 65000) or ""
+  local json_str = raw_out:match("({.-})%s*$")
+  local f_check = io.open(out_path, "rb")
+  if not f_check then
+    return { ok = false, error = "Lyria no genero el archivo de audio: " .. tostring(json_str or raw_out) }
+  end
+  f_check:close()
+
+  -- Importar el archivo generado directamente en la pista en start_qn
+  local start_qn = tonumber(opts.start_qn) or 0
+  local t0 = reaper.TimeMap2_QNToTime(0, start_qn)
+  local src = reaper.PCM_Source_CreateFromFile(out_path)
+  if not src then
+    return { ok = false, error = "No se pudo cargar PCM_Source de " .. out_path }
+  end
+  local src_len = reaper.GetMediaSourceLength(src) or 8.0
+  local item = reaper.AddMediaItemToTrack(tr)
+  reaper.SetMediaItemInfo_Value(item, "D_POSITION", t0)
+  reaper.SetMediaItemInfo_Value(item, "D_LENGTH", src_len)
+  local take = reaper.AddTakeToMediaItem(item)
+  reaper.SetMediaItemTake_Source(take, src)
+  reaper.GetSetMediaItemTakeInfo_String(take, "P_NAME", tostring(opts.name or "Lyria Sample"), true)
+  reaper.UpdateItemInProject(item)
+  return { ok = true, path = out_path, item = item, length_sec = src_len }
 end
 
 -- -----------------------------------------------------------------------------

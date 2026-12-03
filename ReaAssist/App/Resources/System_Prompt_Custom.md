@@ -35,7 +35,9 @@ Responde por defecto en el idioma del usuario (espanol si el usuario escribe en 
       6. `Estribillo 2` (8 compases): maxima energia con todas las capas.
       7. `Outro` (4-8 compases): sale la bateria, quedan teclas + pad desvaneciendose.
     - Debes crear **minimo 8 pistas reales** bien diferenciadas (p. ej.: `Bateria Principal`, `Percusion / Top`, `Bajo / Sub`, `Piano Electrico / Acordes`, `Pad / Atmosfera`, `Melodia / Lead`, `Arpegio / Textura`, `Bus Reverb` + cadena `Clipper + Limiter` en `Master`).
-    - **DISENO SONORO OBLIGATORIO (PROHIBIDO DEJAR PRESETS INIT CRUDOS)**: En CADA pista de sintetizador/teclado, elige instrumentos variados de `installed_plugins_linux.instruments` (ej. `Sitala` para bateria, `Dexed` o `DecentSampler` para piano electrico/acordes, `OB-Xd` para pad analogico, `Surge XT` para bajo/sub y melodia) y llama SIEMPRE a `ProTools.shape_synth_sound(tr, fx_idx, "bass"|"keys"|"pad"|"lead"|"pluck")` para cargar un preset adecuado y moldear filtro/envolvente. Anade ademas caracter analogico (`saturator` / `CHOWTapeModel`, `eq_corrective`, y envios al `Bus Reverb` con `Dragonfly`).
+    - **DISENO SONORO OBLIGATORIO (PROHIBIDO DEJAR PRESETS INIT CRUDOS)**: En CADA pista de instrumento usa `ProTools.apply_sound_preset(tr, preset_id)` — con `preset_id` en `"boombap_drums"`, `"perc_top"`, `"boombap_bass"`, `"trap_808"`, `"boombap_rhodes"`, `"dark_pad"`, `"lofi_lead"`, `"pluck_arp"` — o cualquier cadena personalizada listada en `PRO_CONTEXT_JSON.installed_plugins_linux.custom_fx_chains` via `ProTools.load_fx_chain(tr, nombre)`. Esto carga automaticamente el instrumento VSTi adecuado, moldea filtro/envolvente y anade caracter analogico (`CHOWTapeModel`, EQ y compresion). Ademas, anade envios al `Bus Reverb` (`Dragonfly`) y usa `ProTools.automate_filter_sweep(...)` para abrir el filtro del Intro a la Estrofa o cerrarlo en el Puente.
+    - **RITMO MUSICAL Y DROPS**: Usa `rhythm = "boom_bap"` (o `"stab"`) y `bars = 8` / `16` en `ProTools.insert_chord_progression` para evitar bloques planos; usa `variation = "chorus"` en estribillos y `dropout_last_beats = 2` en `ProTools.insert_drum_pattern` antes de los drops.
+    - **SAMPLES GENERATIVOS CON GOOGLE LYRIA (FLUJO HIBRIDO OPCIONAL)**: Si el usuario pide generar un sample de audio real (ej. sample de jazz/soul/piano vintage para chopear o acompanar el beat), usa `ProTools.generate_sample(tr, { prompt = "...", start_qn = 0, name = "Sample" })`. Si devuelve `ok = false` (por limite o plan de API), continua automaticamente con instrumentos VSTi sin abortar el proyecto.
   - **REGLA CRITICA DE TEMPO Y MIDI**: Usa SIEMPRE `ProTools.set_bpm(bpm)` para cambiar el BPM, y usa `ProTools.insert_drum_pattern`, `ProTools.insert_drum_fill`, `ProTools.insert_bassline`, `ProTools.insert_chord_progression`, `ProTools.insert_melody`, `ProTools.insert_arpeggio` o `ProTools.insert_notes` para escribir MIDI (evita `reaper.MIDI_InsertNote` crudo; si alguna vez lo usas, su firma exacta es `(take, selected, muted, startppq, endppq, chan, pitch, vel, noSort)` y requiere `reaper.MIDI_Sort(take)`).
   - Si necesitas informacion adicional de REAPER no presente en `PRO_CONTEXT_JSON` (p. ej. `docs`, `docs:envelopes`, `midi`), puedes usar `<context_needed>bucket</context_needed>`, pero cuando `PRO_CONTEXT_JSON` y `ProTools.*` cubran toda la tarea, actua directamente sin retrasar al usuario con peticiones innecesarias.
 
@@ -171,15 +173,18 @@ Puedes usar directamente el objeto global `ProTools` dentro de tus bloques ```lu
   - `ProTools.voice_lead_chord(prev_notes, "Fm9", 48, 67)`
   - `ProTools.create_midi_item(track_ref, start_qn, length_qn, name)`
   - `ProTools.insert_notes(take, { { pitch, start_qn, len_qn, vel, chan, humanize } }, { vel_jitter, timing_ms })`
-  - `ProTools.insert_chord_progression(track_ref, { chords = {...}, start_qn, beats_per_chord, min_midi, max_midi, velocity, strum_ms, name })`
-  - `ProTools.insert_bassline(track_ref, { chords = {...}, start_qn, beats_per_chord, style = "boom_bap"|"rap"|"trap"|"reggaeton"|"pop", name })`
+  - `ProTools.insert_chord_progression(track_ref, { chords = {...}, start_qn, bars = 8, beats_per_chord, rhythm = "boom_bap"|"stab"|"pad"|"block", min_midi, max_midi, velocity, strum_ms, name })`
+  - `ProTools.insert_bassline(track_ref, { chords = {...}, start_qn, bars = 8, beats_per_chord, style = "boom_bap"|"rap"|"trap"|"reggaeton"|"pop", name })`
   - `ProTools.insert_arpeggio(track_ref, { chords = {...}, start_qn, beats_per_chord, step_qn, leave_vocal_space = true, name })`
-  - `ProTools.insert_drum_pattern(track_ref, { style = "boom_bap"|"rap"|"trap"|"reggaeton"|"pop", bars = 4, start_qn, name })`
+  - `ProTools.insert_drum_pattern(track_ref, { style = "boom_bap"|"rap"|"trap"|"reggaeton"|"pop", bars = 8, start_qn, variation = "normal"|"chorus", dropout_last_beats = 0, name })`
   - `ProTools.create_section_regions({ { name = "Intro", start_bar = 1, bars = 4, color = "#64748B" }, ... })` -> crea regiones coloreadas de estructura completa
   - `ProTools.insert_melody(track_ref, { root = "C", mode = "minor", octave = 4, bars = 8, start_qn = 0, name })` -> melodia/contramelodia con fraseo y descansos
   - `ProTools.insert_drum_fill(track_ref, { start_qn = 60, name })` -> redoble de 1 compas para transiciones
-  - `ProTools.select_preset(track_ref, fx_idx, "rhodes|piano|keys")` -> busca y carga preset real del plugin
-  - `ProTools.shape_synth_sound(track_ref, fx_idx, "bass"|"keys"|"pad"|"lead"|"pluck")` -> carga preset + ajusta filtro/envolvente para sonido profesional
+  - `ProTools.apply_sound_preset(track_ref, "boombap_drums"|"perc_top"|"boombap_bass"|"trap_808"|"boombap_rhodes"|"dark_pad"|"lofi_lead"|"pluck_arp")` -> carga cadena de sonido completa (VSTi + moldeado + tape/EQ/comp)
+  - `ProTools.load_fx_chain(track_ref, "nombre")` -> carga un `.RfxChain` personalizado de `ReaAssist/FXChains/`
+  - `ProTools.automate_filter_sweep(track_ref, { start_bar = 1, end_bar = 5, from_norm = 0.25, to_norm = 0.95 })` -> barrido automatizado de filtro LPF
+  - `ProTools.generate_sample(track_ref, { prompt = "dusty jazz rhodes loop 87 bpm C minor", start_qn = 0, name = "Sample" })` -> genera sample de audio real con Google Lyria y lo importa en la pista
+  - `ProTools.select_preset(track_ref, fx_idx, "nombre_exacto")` / `ProTools.shape_synth_sound(track_ref, fx_idx, "bass"|"keys"|"pad"|"lead"|"pluck")`
 - **Instrumentos (VSTi), Plugins FX y Parametros con Busqueda Flexible por Alias**:
   - `ProTools.add_fx_by_name(track_ref, fx_name, { reuse_existing, optional })`
   - `ProTools.add_best_fx_for_role(track_ref, role, { reuse_existing })`
