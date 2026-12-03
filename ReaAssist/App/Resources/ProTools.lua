@@ -1848,64 +1848,223 @@ function ProTools.select_chorus_time_range(start_bar, bars, beats_per_bar)
   return t0, t1
 end
 
--- Prepara la mezcla de la instrumental lista para grabar voz encima:
--- - Bus Reverb filtrado (Dragonfly 100% wet) + envios desde melodias/teclas/pads
--- - Cadena Master (Clipper + Limitador) calibrada con margen limpio para grabar
--- - Balance de panorama (Drums/Bajo en mono centro; teclas/pads/arpegios abiertos L/R)
--- - Pista 'Voz Principal (REC)' lista para armar y grabar
+-- Convierte Hz a valor normalizado aproximado para ReaEQ (escala logaritmica 20 Hz .. 24000 Hz)
+local function reaeq_hz_to_norm(hz)
+  hz = math.max(20.0, math.min(24000.0, tonumber(hz) or 1000.0))
+  -- Formula aproximada de la curva interna de frecuencia de ReaEQ
+  local x = math.log((hz + 50.0) / 70.0) / math.log(24050.0 / 70.0)
+  return math.max(0.0, math.min(1.0, x))
+end
+
+-- Convierte ganancia en dB (-12..+12) a valor normalizado de ReaEQ (0 dB = 0.25 en ReaEQ)
+local function reaeq_db_to_norm(db)
+  db = math.max(-24.0, math.min(12.0, tonumber(db) or 0.0))
+  -- En ReaEQ la ganancia es lineal en amplitud: 0 dB = 0.25, +12 dB = 1.0, -inf = 0.0
+  local lin = 10 ^ (db / 20.0)
+  return math.max(0.0, math.min(1.0, 0.25 * lin))
+end
+
+-- Aplica ecualizacion real por pista con ReaEQ (HPF, limpieza 250-350 Hz, hueco vocal, LPF)
+-- profile: "drums" | "bass" | "keys" | "pad" | "lead" | "perc" | "reverb"
+function ProTools.apply_track_eq(track_ref, profile)
+  local tr = resolve_track(track_ref)
+  if not tr then return -1 end
+  local eq = ProTools.add_fx_by_name(tr, "VST: ReaEQ (Cockos)", { reuse_existing = true })
+  if eq < 0 then return -1 end
+  local p = tostring(profile or "keys"):lower()
+
+  local function set_band(bidx, btype, hz, gain_db, bw_norm)
+    if reaper.TrackFX_SetNamedConfigParm then
+      reaper.TrackFX_SetNamedConfigParm(tr, eq, "BANDENABLED" .. tostring(bidx), "1")
+      if btype ~= nil then
+        reaper.TrackFX_SetNamedConfigParm(tr, eq, "BANDTYPE" .. tostring(bidx), tostring(btype))
+      end
+    end
+    local base = bidx * 3
+    if hz ~= nil then reaper.TrackFX_SetParamNormalized(tr, eq, base + 0, reaeq_hz_to_norm(hz)) end
+    if gain_db ~= nil then reaper.TrackFX_SetParamNormalized(tr, eq, base + 1, reaeq_db_to_norm(gain_db)) end
+    if bw_norm ~= nil then reaper.TrackFX_SetParamNormalized(tr, eq, base + 2, bw_norm) end
+  end
+
+  -- Band types en ReaEQ: 0=LowShelf, 1=HighShelf, 2=Band, 3=LowPass, 4=HighPass
+  if p == "drums" then
+    set_band(0, 4, 28,   0.0, 0.35) -- HPF 28 Hz limpieza subsonica
+    set_band(1, 2, 300, -2.0, 0.35) -- quitar carton/caja en 300 Hz
+    set_band(2, 2, 3200, 1.5, 0.40) -- pegada/chasquido de caja
+    set_band(3, 1, 9000, 1.5, 0.50) -- brillo suave en hats
+  elseif p == "bass" then
+    set_band(0, 4, 30,   0.0, 0.35) -- HPF 30 Hz limpio
+    set_band(1, 2, 65,   1.5, 0.40) -- peso subgrave
+    set_band(2, 2, 260, -3.0, 0.35) -- limpiar bola en 260 Hz
+    set_band(3, 3, 320,  0.0, 0.45) -- LPF 320 Hz para bajo calido y limpio
+  elseif p == "pad" then
+    set_band(0, 4, 160,  0.0, 0.40) -- HPF 160 Hz despeja graves
+    set_band(1, 2, 300, -3.5, 0.40) -- limpieza barro
+    set_band(2, 2, 2000,-2.5, 0.45) -- hueco para voz y melodia
+    set_band(3, 3, 5800, 0.0, 0.45) -- LPF oscuro calido
+  elseif p == "lead" then
+    set_band(0, 4, 200,  0.0, 0.40) -- HPF 200 Hz
+    set_band(1, 2, 360, -2.0, 0.35) -- limpieza medios-graves
+    set_band(2, 2, 2800, 1.5, 0.40) -- presencia definida
+    set_band(3, 1, 10000,-1.0, 0.50) -- suavizar aspereza
+  elseif p == "perc" then
+    set_band(0, 4, 280,  0.0, 0.40) -- HPF 280 Hz solo brillo/ritmo
+    set_band(1, 2, 500, -2.0, 0.35)
+    set_band(2, 2, 4500, 1.0, 0.40)
+    set_band(3, 1, 10000, 1.5, 0.50)
+  elseif p == "reverb" then
+    set_band(0, 4, 240,  0.0, 0.40) -- Reverb limpia sin graves (Abbey Road)
+    set_band(1, 2, 450, -2.0, 0.40)
+    set_band(2, 2, 2500,-1.5, 0.45)
+    set_band(3, 3, 6000, 0.0, 0.45) -- Sin sibilancias en la cola
+  else
+    -- "keys" / Rhodes / Acordes
+    set_band(0, 4, 115,  0.0, 0.40) -- HPF 115 Hz libera kick y bajo
+    set_band(1, 2, 280, -3.0, 0.38) -- limpia taponadoras 280 Hz
+    set_band(2, 2, 2200,-2.0, 0.42) -- hueco vocal sutil
+    set_band(3, 3, 8500, 0.0, 0.45) -- roll-off vintage calido
+  end
+  return eq
+end
+
+-- Aplica compresion real calibrada con ReaComp (parametros reales, no defaults planos)
+-- profile: "drums" | "bass_sc" | "keys" | "glue"
+function ProTools.apply_track_comp(track_ref, profile)
+  local tr = resolve_track(track_ref)
+  if not tr then return -1 end
+  local comp = ProTools.add_fx_by_name(tr, "VST: ReaComp (Cockos)", { reuse_existing = true })
+  if comp < 0 then return -1 end
+  local p = tostring(profile or "keys"):lower()
+  -- Indices estandar de ReaComp: 0=Thresh, 1=Ratio, 2=Attack, 3=Release, 8=DetectorInput, 14=Wet, 16=AutoMakeup
+  if p == "drums" then
+    reaper.TrackFX_SetParamNormalized(tr, comp, 0, 0.28) -- Thresh ~ -14 dB
+    reaper.TrackFX_SetParamNormalized(tr, comp, 1, 0.25) -- Ratio ~ 4:1
+    reaper.TrackFX_SetParamNormalized(tr, comp, 2, 0.06) -- Attack ~ 22 ms (deja pasar transitorio)
+    reaper.TrackFX_SetParamNormalized(tr, comp, 3, 0.08) -- Release ~ 90 ms
+    reaper.TrackFX_SetParamNormalized(tr, comp, 16, 1.0) -- Auto-makeup ON
+  elseif p == "bass_sc" then
+    reaper.SetMediaTrackInfo_Value(tr, "I_NCHAN", 4)
+    reaper.TrackFX_SetParamNormalized(tr, comp, 0, 0.20) -- Thresh ~ -18 dB
+    reaper.TrackFX_SetParamNormalized(tr, comp, 1, 0.30) -- Ratio ~ 4.5:1
+    reaper.TrackFX_SetParamNormalized(tr, comp, 2, 0.005) -- Attack ultrarrapido ~ 2 ms
+    reaper.TrackFX_SetParamNormalized(tr, comp, 3, 0.09) -- Release ~ 110 ms
+    reaper.TrackFX_SetParamNormalized(tr, comp, 8, 0.5)  -- Auxiliary Input L+R (sidechain 3/4)
+    reaper.TrackFX_SetParamNormalized(tr, comp, 16, 0.0) -- Sin auto-makeup en sidechain
+  elseif p == "glue" then
+    reaper.TrackFX_SetParamNormalized(tr, comp, 0, 0.35) -- Thresh ~ -10 dB
+    reaper.TrackFX_SetParamNormalized(tr, comp, 1, 0.08) -- Ratio suave ~ 1.8:1
+    reaper.TrackFX_SetParamNormalized(tr, comp, 2, 0.08) -- Attack lento ~ 30 ms
+    reaper.TrackFX_SetParamNormalized(tr, comp, 3, 0.12) -- Release ~ 140 ms
+    reaper.TrackFX_SetParamNormalized(tr, comp, 16, 0.0)
+  else
+    -- "keys" / nivelacion suave
+    reaper.TrackFX_SetParamNormalized(tr, comp, 0, 0.24) -- Thresh ~ -16 dB
+    reaper.TrackFX_SetParamNormalized(tr, comp, 1, 0.15) -- Ratio ~ 2.5:1
+    reaper.TrackFX_SetParamNormalized(tr, comp, 2, 0.04) -- Attack ~ 15 ms
+    reaper.TrackFX_SetParamNormalized(tr, comp, 3, 0.12) -- Release ~ 140 ms
+    reaper.TrackFX_SetParamNormalized(tr, comp, 16, 1.0)
+  end
+  return comp
+end
+
+-- Prepara la mezcla REAL pista por pista de la instrumental lista para grabar voz encima:
+-- - Mezcla estatica de faders + panorama de ingeniero
+-- - EQ real por pista (HPF, limpieza 280 Hz, hueco vocal 2 kHz, LPF)
+-- - Compresion real por pista + Sidechain Kick -> Bajo (canales 3/4)
+-- - Bus Reverb filtrado (Dragonfly 100% wet + EQ Abbey Road) + envios musicales
+-- - Cadena Master (Bus Glue + Clipper + Limitador) y pista 'Voz Principal (REC)'
 function ProTools.mix_instrumental_for_vocals(opts)
   opts = opts or {}
-  -- 1. Cadena Master Top-Down
+  -- 1. Cadena Master Top-Down (Bus Glue + Clipper + Limitador)
   local master = reaper.GetMasterTrack(0)
   if master then
+    ProTools.apply_track_comp(master, "glue")
     ProTools.add_best_fx_for_role(master, "clipper", { reuse_existing = true })
     ProTools.add_best_fx_for_role(master, "limiter", { reuse_existing = true })
   end
 
-  -- 2. Bus de Reverb compartido (100% wet, filtrado)
+  -- 2. Bus de Reverb compartido (100% wet, filtrado 240 Hz - 6 kHz)
   local rev_bus = ProTools.create_track(opts.reverb_bus_name or "FX - Bus Reverb", {
     reuse_existing = true,
     color = "#8B5CF6",
-    vol_db = tonumber(opts.reverb_return_db) or -8.0,
+    vol_db = tonumber(opts.reverb_return_db) or -8.5,
   })
   local rev_idx = ProTools.add_best_fx_for_role(rev_bus, "reverb", { reuse_existing = true })
   ProTools.set_fx_param_by_name(rev_bus, rev_idx, "dry", 0.0)
   ProTools.set_fx_param_by_name(rev_bus, rev_idx, "wet", 1.0)
   ProTools.set_fx_param_by_name(rev_bus, rev_idx, "mix", 1.0)
-  ProTools.add_best_fx_for_role(rev_bus, "eq_corrective", { reuse_existing = true })
+  ProTools.apply_track_eq(rev_bus, "reverb")
 
-  -- 3. Panorama inteligente + envios a reverb segun nombre de pista
+  -- 3. Mezcla real pista por pista (faders, pan, EQ real, compresion real, sidechain y envios)
   local count = reaper.CountTracks(0)
+  local drums_tr, bass_tr = nil, nil
   local sends_created = 0
+  local mixed_tracks = 0
+
   for i = 0, count - 1 do
     local tr = reaper.GetTrack(0, i)
     if tr and tr ~= rev_bus then
       local _, name = reaper.GetTrackName(tr)
       local low = tostring(name or ""):lower()
-      if low:find("bater") or low:find("drum") or low:find("kick") or low:find("bajo") or low:find("bass") or low:find("808") or low:find("sub") then
-        -- Centro estricto (mono) para pegada y fase limpia
-        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", 0.0)
+      if low:find("voz") or low:find("vocal") then
+        -- No tocar pistas vocales existentes
+      elseif low:find("bater") or low:find("drum") or low:find("kick") then
+        drums_tr = drums_tr or tr
+        ProTools.set_track_mix(tr, { vol_db = -3.0, pan = 0.0 })
+        ProTools.apply_track_eq(tr, "drums")
+        ProTools.apply_track_comp(tr, "drums")
+        ProTools.create_send(tr, rev_bus, { vol_db = -18.0 })
+        sends_created = sends_created + 1
+        mixed_tracks = mixed_tracks + 1
+      elseif low:find("bajo") or low:find("bass") or low:find("808") or low:find("sub") then
+        bass_tr = bass_tr or tr
+        ProTools.set_track_mix(tr, { vol_db = -5.5, pan = 0.0 })
+        ProTools.apply_track_eq(tr, "bass")
+        ProTools.apply_track_comp(tr, "bass_sc")
+        mixed_tracks = mixed_tracks + 1
       elseif low:find("piano") or low:find("rhodes") or low:find("acorde") or low:find("key") then
-        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", -0.22)
-        ProTools.create_send(tr, rev_bus, { vol_db = -14.0 })
+        ProTools.set_track_mix(tr, { vol_db = -9.5, pan = -0.22 })
+        ProTools.apply_track_eq(tr, "keys")
+        ProTools.apply_track_comp(tr, "keys")
+        ProTools.create_send(tr, rev_bus, { vol_db = -13.0 })
         sends_created = sends_created + 1
+        mixed_tracks = mixed_tracks + 1
       elseif low:find("pad") or low:find("atmos") then
-        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", 0.24)
-        ProTools.create_send(tr, rev_bus, { vol_db = -10.0 })
+        ProTools.set_track_mix(tr, { vol_db = -14.0, pan = 0.24 })
+        ProTools.apply_track_eq(tr, "pad")
+        ProTools.create_send(tr, rev_bus, { vol_db = -9.0 })
         sends_created = sends_created + 1
+        mixed_tracks = mixed_tracks + 1
       elseif low:find("melod") or low:find("lead") then
-        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", 0.14)
-        ProTools.create_send(tr, rev_bus, { vol_db = -12.0 })
+        ProTools.set_track_mix(tr, { vol_db = -10.5, pan = 0.14 })
+        ProTools.apply_track_eq(tr, "lead")
+        ProTools.apply_track_comp(tr, "keys")
+        ProTools.create_send(tr, rev_bus, { vol_db = -11.0 })
         sends_created = sends_created + 1
+        mixed_tracks = mixed_tracks + 1
       elseif low:find("arp") or low:find("pluck") or low:find("perc") then
-        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", -0.30)
-        ProTools.create_send(tr, rev_bus, { vol_db = -16.0 })
+        ProTools.set_track_mix(tr, { vol_db = -12.0, pan = -0.30 })
+        ProTools.apply_track_eq(tr, "perc")
+        ProTools.create_send(tr, rev_bus, { vol_db = -15.0 })
         sends_created = sends_created + 1
+        mixed_tracks = mixed_tracks + 1
       end
     end
   end
 
-  -- 4. Pista 'Voz Principal (REC)' lista para grabar directamente encima
+  -- 4. Envio real de Sidechain (Bateria -> Bajo canales 3/4) para que el Kick abra hueco al Bajo
+  local sidechain_ok = false
+  if drums_tr and bass_tr then
+    ProTools.create_send(drums_tr, bass_tr, {
+      vol_db = 0.0,
+      mode = 3, -- Pre-FX / Pre-Fader
+      src_chan = 0,
+      dst_chan = 2, -- Canales 3/4 (Auxiliary Input de ReaComp)
+    })
+    sidechain_ok = true
+  end
+
+  -- 5. Pista 'Voz Principal (REC)' lista para grabar directamente encima
   local vocal_tr = nil
   if opts.create_vocal_track ~= false then
     vocal_tr = ProTools.create_track(opts.vocal_track_name or "Voz Principal (REC)", {
@@ -1916,7 +2075,13 @@ function ProTools.mix_instrumental_for_vocals(opts)
     })
   end
 
-  return { reverb_bus = rev_bus, sends_created = sends_created, vocal_track = vocal_tr }
+  return {
+    reverb_bus = rev_bus,
+    mixed_tracks = mixed_tracks,
+    sends_created = sends_created,
+    kick_bass_sidechain = sidechain_ok,
+    vocal_track = vocal_tr,
+  }
 end
 
 -- -----------------------------------------------------------------------------
