@@ -1326,53 +1326,227 @@ function ProTools.select_preset(track_ref, fx_idx, name_or_index)
   return false, ""
 end
 
--- Moldea parametros de sintetizador (filtro, envolvente, calidez) en <5 ms sin bloquear REAPER
--- role: "bass" | "sub" | "keys" | "piano" | "pad" | "lead" | "pluck"
-function ProTools.shape_synth_sound(track_ref, fx_idx, role)
+-- Mapa rapido de parametros en una sola pasada (evita miles de llamadas repetidas)
+local function build_param_lookup(tr, fx_idx)
+  local exact = {}
+  local list = {}
+  local count = reaper.TrackFX_GetNumParams(tr, fx_idx) or 0
+  for p = 0, count - 1 do
+    local _, raw = reaper.TrackFX_GetParamName(tr, fx_idx, p, "")
+    local clean = tostring(raw or ""):match("^%s*(.-)%s*$")
+    local low = clean:lower()
+    if low ~= "" then
+      if not exact[low] then exact[low] = p end
+      list[#list + 1] = { idx = p, low = low }
+    end
+  end
+  local function set_first(names, val)
+    if val == nil then return false end
+    local v = math.max(0.0, math.min(1.0, tonumber(val) or 0.0))
+    for _, n in ipairs(names) do
+      local q = tostring(n):lower()
+      if exact[q] ~= nil then
+        reaper.TrackFX_SetParamNormalized(tr, fx_idx, exact[q], v)
+        return true
+      end
+    end
+    for _, n in ipairs(names) do
+      local q = tostring(n):lower()
+      for _, item in ipairs(list) do
+        if item.low:find(q, 1, true) then
+          reaper.TrackFX_SetParamNormalized(tr, fx_idx, item.idx, v)
+          return true
+        end
+      end
+    end
+    return false
+  end
+  return set_first
+end
+
+-- Motor de diseno sonoro desde cero sobre los parametros reales de OB-Xd, Surge XT, Dexed y ReaSynth
+function ProTools.design_synth_patch(track_ref, fx_idx, spec)
   local tr = resolve_track(track_ref)
   if not tr or not fx_idx or fx_idx < 0 then return false end
-  local r = tostring(role or "keys"):lower()
-  local setp = function(q, v) ProTools.set_fx_param_by_name(tr, fx_idx, q, v) end
+  spec = spec or {}
+  local set_first = build_param_lookup(tr, fx_idx)
 
-  if r == "bass" or r == "sub" or r == "808" then
-    setp("cutoff", 0.28)
-    setp("resonance", 0.15)
-    setp("attack", 0.02)
-    setp("decay", 0.45)
-    setp("sustain", 0.72)
-    setp("release", 0.22)
-    setp("drive", 0.25)
-  elseif r == "pad" or r == "atmos" or r == "atmosphere" then
-    setp("cutoff", 0.38)
-    setp("resonance", 0.12)
-    setp("attack", 0.48)
-    setp("decay", 0.55)
-    setp("sustain", 0.80)
-    setp("release", 0.62)
-  elseif r == "pluck" or r == "arp" then
-    setp("cutoff", 0.52)
-    setp("resonance", 0.18)
-    setp("attack", 0.01)
-    setp("decay", 0.28)
-    setp("sustain", 0.15)
-    setp("release", 0.28)
-  elseif r == "lead" or r == "melody" then
-    setp("cutoff", 0.62)
-    setp("resonance", 0.20)
-    setp("attack", 0.04)
-    setp("decay", 0.40)
-    setp("sustain", 0.68)
-    setp("release", 0.30)
-  else
-    -- "keys" / "piano" / "rhodes" / "ep"
-    setp("cutoff", 0.48)
-    setp("resonance", 0.10)
-    setp("attack", 0.02)
-    setp("decay", 0.42)
-    setp("sustain", 0.45)
-    setp("release", 0.36)
+  -- 1. Osciladores y forma de onda
+  local wf = tostring(spec.waveform or ""):lower()
+  if wf == "saw" or wf == "detuned_saw" then
+    set_first({ "osc1saw" }, 1.0)
+    set_first({ "osc1pulse" }, 0.0)
+    set_first({ "osc2saw" }, 1.0)
+    set_first({ "osc2pulse" }, 0.0)
+    set_first({ "osc1mix", "a mixer osc 1" }, 0.85)
+    set_first({ "osc2mix", "a mixer osc 2" }, wf == "detuned_saw" and 0.78 or 0.45)
+  elseif wf == "pulse" or wf == "warm_square" then
+    set_first({ "osc1saw" }, 0.0)
+    set_first({ "osc1pulse" }, 1.0)
+    set_first({ "osc2saw" }, 0.0)
+    set_first({ "osc2pulse" }, 1.0)
+    set_first({ "pulsewidth", "a osc 1 width" }, spec.pulse_width or 0.42)
+    set_first({ "osc1mix", "a mixer osc 1" }, 0.85)
+    set_first({ "osc2mix", "a mixer osc 2" }, 0.65)
+  elseif wf == "sub_sine" then
+    set_first({ "osc1saw" }, 0.0)
+    set_first({ "osc1pulse" }, 1.0)
+    set_first({ "osc2saw" }, 0.0)
+    set_first({ "osc2pulse" }, 0.0)
+    set_first({ "osc1mix", "a mixer osc 1" }, 0.92)
+    set_first({ "osc2mix", "a mixer osc 2" }, 0.0)
+    set_first({ "a mixer sub" }, 0.85)
+  end
+
+  if spec.detune ~= nil then
+    set_first({ "oscillator2detune", "voicedetune", "a osc 2 detune", "detune" }, spec.detune)
+  end
+  if spec.pulse_width ~= nil then
+    set_first({ "pulsewidth", "a osc 1 width", "width" }, spec.pulse_width)
+  end
+  if spec.sub_level ~= nil then
+    set_first({ "a mixer sub", "sub" }, spec.sub_level)
+  end
+  if spec.noise_level ~= nil then
+    set_first({ "noisemix", "a mixer noise", "noise" }, spec.noise_level)
+  end
+  if spec.unison ~= nil then
+    set_first({ "unison" }, spec.unison and 1.0 or 0.0)
+  end
+  if spec.portamento ~= nil then
+    set_first({ "portamento", "a portamento", "glide" }, spec.portamento)
+  end
+
+  -- 2. Filtro y caracter analogico
+  if spec.cutoff ~= nil then
+    set_first({ "cutoff", "a filter 1 cutoff", "filter cutoff", "freq" }, spec.cutoff)
+  end
+  if spec.resonance ~= nil then
+    set_first({ "resonance", "a filter 1 resonance", "res" }, spec.resonance)
+  end
+  if spec.filter_env ~= nil then
+    set_first({ "filterenvamount", "a filter 1 env", "feg", "filter env" }, spec.filter_env)
+  end
+  if spec.filter_warm ~= nil then
+    set_first({ "filter_warm", "warm" }, spec.filter_warm and 1.0 or 0.0)
+  end
+  if spec.four_pole ~= nil then
+    set_first({ "fourpole" }, spec.four_pole and 1.0 or 0.0)
+  end
+  if spec.brightness ~= nil then
+    set_first({ "brightness", "tone" }, spec.brightness)
+  end
+
+  -- 3. Envolvente de filtro
+  if spec.f_attack ~= nil then set_first({ "filterattack", "a filter eg attack" }, spec.f_attack) end
+  if spec.f_decay ~= nil then set_first({ "filterdecay", "a filter eg decay" }, spec.f_decay) end
+  if spec.f_sustain ~= nil then set_first({ "filtersustain", "a filter eg sustain" }, spec.f_sustain) end
+  if spec.f_release ~= nil then set_first({ "filterrelease", "a filter eg release" }, spec.f_release) end
+
+  -- 4. Envolvente de amplitud
+  if spec.attack ~= nil then set_first({ "attack", "loudnessattack", "a amp eg attack" }, spec.attack) end
+  if spec.decay ~= nil then set_first({ "decay", "loudnessdecay", "a amp eg decay" }, spec.decay) end
+  if spec.sustain ~= nil then set_first({ "sustain", "loudnesssustain", "a amp eg sustain" }, spec.sustain) end
+  if spec.release ~= nil then set_first({ "release", "loudnessrelease", "a amp eg release" }, spec.release) end
+
+  -- 5. Overrides directos por nombre de parametro del plugin
+  if type(spec.params) == "table" then
+    for pname, pval in pairs(spec.params) do
+      set_first({ pname }, pval)
+    end
   end
   return true
+end
+
+-- Moldea CHOWTapeModel (wow/flutter, degradacion, tono) para caracter analogico/vinilo real
+-- style: "vinyl_lofi" | "glue_warm" | "cassette"
+function ProTools.shape_tape_character(track_ref, fx_idx, style)
+  local tr = resolve_track(track_ref)
+  if not tr or not fx_idx or fx_idx < 0 then return false end
+  local set_first = build_param_lookup(tr, fx_idx)
+  local s = tostring(style or "glue_warm"):lower()
+
+  if s == "vinyl_lofi" or s == "lofi" or s == "vinyl" then
+    set_first({ "wow/flutter on/off" }, 1.0)
+    set_first({ "wow depth" }, 0.24)
+    set_first({ "wow rate" }, 0.22)
+    set_first({ "flutter depth" }, 0.18)
+    set_first({ "flutter rate" }, 0.35)
+    set_first({ "degrade on/off" }, 1.0)
+    set_first({ "degrade depth" }, 0.22)
+    set_first({ "degrade amount" }, 0.25)
+    set_first({ "tone on/off" }, 1.0)
+    set_first({ "tone bass" }, 0.56)
+    set_first({ "tone treble" }, 0.38)
+    set_first({ "dry/wet" }, 0.85)
+  elseif s == "cassette" or s == "gritty" then
+    set_first({ "wow/flutter on/off" }, 1.0)
+    set_first({ "wow depth" }, 0.32)
+    set_first({ "flutter depth" }, 0.28)
+    set_first({ "degrade on/off" }, 1.0)
+    set_first({ "degrade depth" }, 0.35)
+    set_first({ "tone on/off" }, 1.0)
+    set_first({ "tone treble" }, 0.32)
+    set_first({ "dry/wet" }, 0.90)
+  else
+    -- "glue_warm": cohesion analogica limpia 30ips
+    set_first({ "wow/flutter on/off" }, 0.0)
+    set_first({ "degrade on/off" }, 0.0)
+    set_first({ "tone on/off" }, 1.0)
+    set_first({ "tone bass" }, 0.54)
+    set_first({ "tone treble" }, 0.48)
+    set_first({ "dry/wet" }, 0.65)
+  end
+  return true
+end
+
+-- Disena un sonido musical completo desde cero segun rol (sin depender de presets)
+-- role: "bass" | "sub" | "keys" | "piano" | "pad" | "lead" | "pluck"
+function ProTools.shape_synth_sound(track_ref, fx_idx, role)
+  local r = tostring(role or "keys"):lower()
+  if r == "bass" or r == "sub" or r == "808" then
+    return ProTools.design_synth_patch(track_ref, fx_idx, {
+      waveform = (r == "sub" or r == "808") and "sub_sine" or "warm_square",
+      detune = 0.06, pulse_width = 0.48, sub_level = 0.85, unison = false, portamento = 0.12,
+      cutoff = (r == "sub" or r == "808") and 0.18 or 0.26,
+      resonance = 0.12, filter_env = 0.34, filter_warm = true, four_pole = true, brightness = 0.28,
+      f_attack = 0.01, f_decay = 0.28, f_sustain = 0.20, f_release = 0.20,
+      attack = 0.01, decay = 0.45, sustain = 0.78, release = 0.22,
+    })
+  elseif r == "pad" or r == "atmos" or r == "atmosphere" then
+    return ProTools.design_synth_patch(track_ref, fx_idx, {
+      waveform = "detuned_saw",
+      detune = 0.28, unison = true, portamento = 0.08, noise_level = 0.05,
+      cutoff = 0.34, resonance = 0.14, filter_env = 0.22, filter_warm = true, four_pole = true, brightness = 0.40,
+      f_attack = 0.48, f_decay = 0.55, f_sustain = 0.65, f_release = 0.62,
+      attack = 0.52, decay = 0.60, sustain = 0.82, release = 0.66,
+    })
+  elseif r == "pluck" or r == "arp" then
+    return ProTools.design_synth_patch(track_ref, fx_idx, {
+      waveform = "pulse",
+      detune = 0.10, pulse_width = 0.35, unison = false,
+      cutoff = 0.24, resonance = 0.20, filter_env = 0.68, filter_warm = true, four_pole = false, brightness = 0.60,
+      f_attack = 0.005, f_decay = 0.22, f_sustain = 0.05, f_release = 0.24,
+      attack = 0.005, decay = 0.28, sustain = 0.08, release = 0.25,
+    })
+  elseif r == "lead" or r == "melody" then
+    return ProTools.design_synth_patch(track_ref, fx_idx, {
+      waveform = "detuned_saw",
+      detune = 0.16, unison = false, portamento = 0.16,
+      cutoff = 0.54, resonance = 0.22, filter_env = 0.38, filter_warm = true, four_pole = false, brightness = 0.62,
+      f_attack = 0.02, f_decay = 0.35, f_sustain = 0.45, f_release = 0.28,
+      attack = 0.03, decay = 0.40, sustain = 0.72, release = 0.30,
+    })
+  else
+    -- "keys" / "piano" / "rhodes" / "ep"
+    return ProTools.design_synth_patch(track_ref, fx_idx, {
+      waveform = "pulse",
+      detune = 0.12, pulse_width = 0.44, unison = false,
+      cutoff = 0.42, resonance = 0.10, filter_env = 0.44, filter_warm = true, four_pole = true, brightness = 0.48,
+      f_attack = 0.008, f_decay = 0.34, f_sustain = 0.18, f_release = 0.34,
+      attack = 0.01, decay = 0.48, sustain = 0.28, release = 0.38,
+    })
+  end
 end
 
 -- Genera una melodia / contramelodia musical en escala con silencios y pregunta-respuesta
@@ -1520,7 +1694,8 @@ function ProTools.apply_sound_preset(track_ref, preset_id)
   if pid == "boombap_drums" or pid == "drums" then
     inst_idx, inst_name = try_inst({ "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
     ProTools.add_best_fx_for_role(tr, "comp_vca", { reuse_existing = true })
-    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.shape_tape_character(tr, sat, "glue_warm")
     ProTools.add_best_fx_for_role(tr, "clipper", { reuse_existing = true })
   elseif pid == "perc_top" or pid == "percussion" then
     inst_idx, inst_name = try_inst({ "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
@@ -1529,32 +1704,39 @@ function ProTools.apply_sound_preset(track_ref, preset_id)
   elseif pid == "boombap_bass" or pid == "sub_bass" or pid == "bass" then
     inst_idx, inst_name = try_inst({ "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
     ProTools.shape_synth_sound(tr, inst_idx, "bass")
-    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.shape_tape_character(tr, sat, "glue_warm")
     ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   elseif pid == "trap_808" or pid == "808" then
-    inst_idx, inst_name = try_inst({ "VST3i: Surge XT (Surge Synth Team) (2->6ch)", "VSTi: ReaSynth (Cockos)" }, "synth_instrument")
+    inst_idx, inst_name = try_inst({ "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)", "VSTi: ReaSynth (Cockos)" }, "synth_instrument")
     ProTools.shape_synth_sound(tr, inst_idx, "sub")
-    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.shape_tape_character(tr, sat, "glue_warm")
     ProTools.add_best_fx_for_role(tr, "clipper", { reuse_existing = true })
   elseif pid == "dark_pad" or pid == "pad" then
     inst_idx, inst_name = try_inst({ "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
     ProTools.shape_synth_sound(tr, inst_idx, "pad")
-    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.shape_tape_character(tr, sat, "vinyl_lofi")
     ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   elseif pid == "lofi_lead" or pid == "melody_lead" or pid == "lead" then
-    inst_idx, inst_name = try_inst({ "VST3i: Surge XT (Surge Synth Team) (2->6ch)", "VST3i: Dexed (Digital Suburban)" }, "synth_instrument")
+    inst_idx, inst_name = try_inst({ "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
     ProTools.shape_synth_sound(tr, inst_idx, "lead")
-    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.shape_tape_character(tr, sat, "cassette")
     ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   elseif pid == "pluck_arp" or pid == "arp" or pid == "pluck" then
-    inst_idx, inst_name = try_inst({ "VST3i: Dexed (Digital Suburban)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
+    inst_idx, inst_name = try_inst({ "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
     ProTools.shape_synth_sound(tr, inst_idx, "pluck")
+    local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.shape_tape_character(tr, sat, "vinyl_lofi")
     ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   else
-    -- "boombap_rhodes" / "vintage_keys" / "keys"
-    inst_idx, inst_name = try_inst({ "VST3i: Dexed (Digital Suburban)", "VST3i: DecentSampler (Decidedly)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
+    -- "boombap_rhodes" / "vintage_keys" / "keys": OB-Xd moldeado + cinta vinilo CHOWTapeModel
+    inst_idx, inst_name = try_inst({ "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)", "VST3i: Dexed (Digital Suburban)" }, "synth_instrument")
     ProTools.shape_synth_sound(tr, inst_idx, "keys")
-    ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
+    ProTools.shape_tape_character(tr, sat, "vinyl_lofi")
     ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   end
 
