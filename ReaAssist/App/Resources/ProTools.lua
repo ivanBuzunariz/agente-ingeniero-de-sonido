@@ -1398,8 +1398,13 @@ function ProTools.design_synth_patch(track_ref, fx_idx, spec)
     set_first({ "a mixer sub" }, 0.85)
   end
 
+  -- NOTA CRITICA DE AFINACION EN OB-XD:
+  -- Oscillator2detune es bipolar (0.50 = afinado exacto). Solo aplicar micro-detune sutil
+  -- alrededor de 0.50 (0.50..0.52) para calor analogico SIN desafinar nunca las notas.
   if spec.detune ~= nil then
-    set_first({ "oscillator2detune", "voicedetune", "a osc 2 detune", "detune" }, spec.detune)
+    local det = math.max(0.0, math.min(0.04, tonumber(spec.detune) or 0.0))
+    set_first({ "oscillator2detune" }, 0.50 + det)
+    set_first({ "voicedetune" }, det * 2.0)
   end
   if spec.pulse_width ~= nil then
     set_first({ "pulsewidth", "a osc 1 width", "width" }, spec.pulse_width)
@@ -1458,7 +1463,7 @@ function ProTools.design_synth_patch(track_ref, fx_idx, spec)
   return true
 end
 
--- Moldea CHOWTapeModel (wow/flutter, degradacion, tono) para caracter analogico/vinilo real
+-- Moldea CHOWTapeModel de forma sutil y profesional (NUNCA desafinar con wow/flutter excesivo)
 -- style: "vinyl_lofi" | "glue_warm" | "cassette"
 function ProTools.shape_tape_character(track_ref, fx_idx, style)
   local tr = resolve_track(track_ref)
@@ -1467,84 +1472,82 @@ function ProTools.shape_tape_character(track_ref, fx_idx, style)
   local s = tostring(style or "glue_warm"):lower()
 
   if s == "vinyl_lofi" or s == "lofi" or s == "vinyl" then
+    -- Calor analogico sutil sin desafinacion "mareada"
     set_first({ "wow/flutter on/off" }, 1.0)
-    set_first({ "wow depth" }, 0.24)
-    set_first({ "wow rate" }, 0.22)
-    set_first({ "flutter depth" }, 0.18)
-    set_first({ "flutter rate" }, 0.35)
-    set_first({ "degrade on/off" }, 1.0)
-    set_first({ "degrade depth" }, 0.22)
-    set_first({ "degrade amount" }, 0.25)
+    set_first({ "wow depth" }, 0.04)
+    set_first({ "wow rate" }, 0.15)
+    set_first({ "flutter depth" }, 0.03)
+    set_first({ "flutter rate" }, 0.25)
+    set_first({ "degrade on/off" }, 0.0)
     set_first({ "tone on/off" }, 1.0)
-    set_first({ "tone bass" }, 0.56)
-    set_first({ "tone treble" }, 0.38)
-    set_first({ "dry/wet" }, 0.85)
+    set_first({ "tone bass" }, 0.53)
+    set_first({ "tone treble" }, 0.44)
+    set_first({ "dry/wet" }, 0.45)
   elseif s == "cassette" or s == "gritty" then
     set_first({ "wow/flutter on/off" }, 1.0)
-    set_first({ "wow depth" }, 0.32)
-    set_first({ "flutter depth" }, 0.28)
-    set_first({ "degrade on/off" }, 1.0)
-    set_first({ "degrade depth" }, 0.35)
+    set_first({ "wow depth" }, 0.06)
+    set_first({ "flutter depth" }, 0.05)
+    set_first({ "degrade on/off" }, 0.0)
     set_first({ "tone on/off" }, 1.0)
-    set_first({ "tone treble" }, 0.32)
-    set_first({ "dry/wet" }, 0.90)
+    set_first({ "tone treble" }, 0.42)
+    set_first({ "dry/wet" }, 0.50)
   else
     -- "glue_warm": cohesion analogica limpia 30ips
     set_first({ "wow/flutter on/off" }, 0.0)
     set_first({ "degrade on/off" }, 0.0)
     set_first({ "tone on/off" }, 1.0)
-    set_first({ "tone bass" }, 0.54)
-    set_first({ "tone treble" }, 0.48)
-    set_first({ "dry/wet" }, 0.65)
+    set_first({ "tone bass" }, 0.52)
+    set_first({ "tone treble" }, 0.49)
+    set_first({ "dry/wet" }, 0.35)
   end
   return true
 end
 
--- Disena un sonido musical completo desde cero segun rol (sin depender de presets)
+-- Disena un sonido musical afinado y limpio desde cero segun rol
 -- role: "bass" | "sub" | "keys" | "piano" | "pad" | "lead" | "pluck"
 function ProTools.shape_synth_sound(track_ref, fx_idx, role)
   local r = tostring(role or "keys"):lower()
   if r == "bass" or r == "sub" or r == "808" then
     return ProTools.design_synth_patch(track_ref, fx_idx, {
       waveform = (r == "sub" or r == "808") and "sub_sine" or "warm_square",
-      detune = 0.06, pulse_width = 0.48, sub_level = 0.85, unison = false, portamento = 0.12,
-      cutoff = (r == "sub" or r == "808") and 0.18 or 0.26,
-      resonance = 0.12, filter_env = 0.34, filter_warm = true, four_pole = true, brightness = 0.28,
-      f_attack = 0.01, f_decay = 0.28, f_sustain = 0.20, f_release = 0.20,
-      attack = 0.01, decay = 0.45, sustain = 0.78, release = 0.22,
+      detune = 0.0, pulse_width = 0.50, sub_level = 0.85, unison = false, portamento = 0.05,
+      cutoff = (r == "sub" or r == "808") and 0.22 or 0.32,
+      resonance = 0.08, filter_env = 0.28, filter_warm = true, four_pole = true, brightness = 0.35,
+      f_attack = 0.005, f_decay = 0.28, f_sustain = 0.22, f_release = 0.18,
+      attack = 0.005, decay = 0.42, sustain = 0.80, release = 0.20,
     })
   elseif r == "pad" or r == "atmos" or r == "atmosphere" then
     return ProTools.design_synth_patch(track_ref, fx_idx, {
       waveform = "detuned_saw",
-      detune = 0.28, unison = true, portamento = 0.08, noise_level = 0.05,
-      cutoff = 0.34, resonance = 0.14, filter_env = 0.22, filter_warm = true, four_pole = true, brightness = 0.40,
-      f_attack = 0.48, f_decay = 0.55, f_sustain = 0.65, f_release = 0.62,
-      attack = 0.52, decay = 0.60, sustain = 0.82, release = 0.66,
+      detune = 0.015, unison = false, portamento = 0.0, noise_level = 0.0,
+      cutoff = 0.42, resonance = 0.10, filter_env = 0.18, filter_warm = true, four_pole = true, brightness = 0.45,
+      f_attack = 0.42, f_decay = 0.55, f_sustain = 0.65, f_release = 0.55,
+      attack = 0.45, decay = 0.55, sustain = 0.82, release = 0.58,
     })
   elseif r == "pluck" or r == "arp" then
     return ProTools.design_synth_patch(track_ref, fx_idx, {
       waveform = "pulse",
-      detune = 0.10, pulse_width = 0.35, unison = false,
-      cutoff = 0.24, resonance = 0.20, filter_env = 0.68, filter_warm = true, four_pole = false, brightness = 0.60,
-      f_attack = 0.005, f_decay = 0.22, f_sustain = 0.05, f_release = 0.24,
-      attack = 0.005, decay = 0.28, sustain = 0.08, release = 0.25,
+      detune = 0.008, pulse_width = 0.42, unison = false,
+      cutoff = 0.34, resonance = 0.14, filter_env = 0.55, filter_warm = true, four_pole = false, brightness = 0.58,
+      f_attack = 0.004, f_decay = 0.22, f_sustain = 0.06, f_release = 0.22,
+      attack = 0.004, decay = 0.28, sustain = 0.10, release = 0.24,
     })
   elseif r == "lead" or r == "melody" then
     return ProTools.design_synth_patch(track_ref, fx_idx, {
       waveform = "detuned_saw",
-      detune = 0.16, unison = false, portamento = 0.16,
-      cutoff = 0.54, resonance = 0.22, filter_env = 0.38, filter_warm = true, four_pole = false, brightness = 0.62,
-      f_attack = 0.02, f_decay = 0.35, f_sustain = 0.45, f_release = 0.28,
-      attack = 0.03, decay = 0.40, sustain = 0.72, release = 0.30,
+      detune = 0.010, unison = false, portamento = 0.08,
+      cutoff = 0.58, resonance = 0.14, filter_env = 0.32, filter_warm = true, four_pole = false, brightness = 0.62,
+      f_attack = 0.015, f_decay = 0.35, f_sustain = 0.48, f_release = 0.25,
+      attack = 0.02, decay = 0.38, sustain = 0.72, release = 0.28,
     })
   else
     -- "keys" / "piano" / "rhodes" / "ep"
     return ProTools.design_synth_patch(track_ref, fx_idx, {
       waveform = "pulse",
-      detune = 0.12, pulse_width = 0.44, unison = false,
-      cutoff = 0.42, resonance = 0.10, filter_env = 0.44, filter_warm = true, four_pole = true, brightness = 0.48,
-      f_attack = 0.008, f_decay = 0.34, f_sustain = 0.18, f_release = 0.34,
-      attack = 0.01, decay = 0.48, sustain = 0.28, release = 0.38,
+      detune = 0.008, pulse_width = 0.46, unison = false,
+      cutoff = 0.48, resonance = 0.08, filter_env = 0.38, filter_warm = true, four_pole = true, brightness = 0.52,
+      f_attack = 0.005, f_decay = 0.34, f_sustain = 0.22, f_release = 0.32,
+      attack = 0.008, decay = 0.48, sustain = 0.32, release = 0.36,
     })
   end
 end
@@ -1848,24 +1851,50 @@ function ProTools.select_chorus_time_range(start_bar, bars, beats_per_bar)
   return t0, t1
 end
 
--- Convierte Hz a valor normalizado aproximado para ReaEQ (escala logaritmica 20 Hz .. 24000 Hz)
+-- Tablas exactas verificadas en REAPER 7.x para ReaEQ (de Plugin_Pack.md)
+local REAEQ_FREQ_TABLE = {
+  { 20, 0.0078 }, { 50, 0.0625 }, { 80, 0.1094 }, { 100, 0.1406 },
+  { 150, 0.1953 }, { 200, 0.2344 }, { 250, 0.2656 }, { 300, 0.2891 },
+  { 400, 0.3320 }, { 500, 0.3672 }, { 600, 0.3945 }, { 800, 0.4414 },
+  { 1000, 0.4766 }, { 1500, 0.5410 }, { 2000, 0.5884 }, { 2500, 0.6250 },
+  { 3000, 0.6553 }, { 4000, 0.7026 }, { 5000, 0.7393 }, { 6000, 0.7695 },
+  { 8000, 0.8173 }, { 10000, 0.8542 }, { 12000, 0.8846 }, { 16000, 0.9325 },
+  { 20000, 0.9696 }, { 24000, 1.0000 },
+}
+
+local REAEQ_GAIN_TABLE = {
+  { -12.0, 0.1250 }, { -10.0, 0.1582 }, { -8.0, 0.1992 }, { -6.0, 0.2500 },
+  { -5.0, 0.2813 }, { -4.0, 0.3164 }, { -3.0, 0.3555 }, { -2.0, 0.3984 },
+  { -1.0, 0.4453 }, { 0.0, 0.5000 }, { 1.0, 0.5195 }, { 2.0, 0.5430 },
+  { 3.0, 0.5684 }, { 4.0, 0.5977 }, { 5.0, 0.6289 }, { 6.0, 0.6641 },
+  { 12.0, 0.9961 },
+}
+
+local function interp_table(tbl, x)
+  if x <= tbl[1][1] then return tbl[1][2] end
+  if x >= tbl[#tbl][1] then return tbl[#tbl][2] end
+  for i = 1, #tbl - 1 do
+    local x0, y0 = tbl[i][1], tbl[i][2]
+    local x1, y1 = tbl[i + 1][1], tbl[i + 1][2]
+    if x >= x0 and x <= x1 then
+      local t = (x - x0) / math.max(1e-9, x1 - x0)
+      return y0 + t * (y1 - y0)
+    end
+  end
+  return tbl[1][2]
+end
+
 local function reaeq_hz_to_norm(hz)
-  hz = math.max(20.0, math.min(24000.0, tonumber(hz) or 1000.0))
-  -- Formula aproximada de la curva interna de frecuencia de ReaEQ
-  local x = math.log((hz + 50.0) / 70.0) / math.log(24050.0 / 70.0)
-  return math.max(0.0, math.min(1.0, x))
+  return interp_table(REAEQ_FREQ_TABLE, tonumber(hz) or 1000.0)
 end
 
--- Convierte ganancia en dB (-12..+12) a valor normalizado de ReaEQ (0 dB = 0.25 en ReaEQ)
+-- En ReaEQ normalizado: 0.5000 = 0.0 dB (PLANO), 0.2500 = -6.0 dB, 0.3555 = -3.0 dB, 0.5684 = +3.0 dB
 local function reaeq_db_to_norm(db)
-  db = math.max(-24.0, math.min(12.0, tonumber(db) or 0.0))
-  -- En ReaEQ la ganancia es lineal en amplitud: 0 dB = 0.25, +12 dB = 1.0, -inf = 0.0
-  local lin = 10 ^ (db / 20.0)
-  return math.max(0.0, math.min(1.0, 0.25 * lin))
+  return interp_table(REAEQ_GAIN_TABLE, tonumber(db) or 0.0)
 end
 
--- Aplica ecualizacion real por pista con ReaEQ (HPF, limpieza 250-350 Hz, hueco vocal, LPF)
--- profile: "drums" | "bass" | "keys" | "pad" | "lead" | "perc" | "reverb"
+-- Aplica ecualizacion real calibrada con ReaEQ usando las tablas verificadas de REAPER 7.x
+-- (Band 1 = Low Shelf, Band 2 = Band, Band 3 = Band, Band 4 = High Shelf; nunca toca Band 5 desactivada)
 function ProTools.apply_track_eq(track_ref, profile)
   local tr = resolve_track(track_ref)
   if not tr then return -1 end
@@ -1873,96 +1902,88 @@ function ProTools.apply_track_eq(track_ref, profile)
   if eq < 0 then return -1 end
   local p = tostring(profile or "keys"):lower()
 
-  local function set_band(bidx, btype, hz, gain_db, bw_norm)
-    if reaper.TrackFX_SetNamedConfigParm then
-      reaper.TrackFX_SetNamedConfigParm(tr, eq, "BANDENABLED" .. tostring(bidx), "1")
-      if btype ~= nil then
-        reaper.TrackFX_SetNamedConfigParm(tr, eq, "BANDTYPE" .. tostring(bidx), tostring(btype))
-      end
-    end
+  local function set_band(bidx, hz, gain_db, bw_norm)
     local base = bidx * 3
     if hz ~= nil then reaper.TrackFX_SetParamNormalized(tr, eq, base + 0, reaeq_hz_to_norm(hz)) end
     if gain_db ~= nil then reaper.TrackFX_SetParamNormalized(tr, eq, base + 1, reaeq_db_to_norm(gain_db)) end
     if bw_norm ~= nil then reaper.TrackFX_SetParamNormalized(tr, eq, base + 2, bw_norm) end
   end
 
-  -- Band types en ReaEQ: 0=LowShelf, 1=HighShelf, 2=Band, 3=LowPass, 4=HighPass
   if p == "drums" then
-    set_band(0, 4, 28,   0.0, 0.35) -- HPF 28 Hz limpieza subsonica
-    set_band(1, 2, 300, -2.0, 0.35) -- quitar carton/caja en 300 Hz
-    set_band(2, 2, 3200, 1.5, 0.40) -- pegada/chasquido de caja
-    set_band(3, 1, 9000, 1.5, 0.50) -- brillo suave en hats
+    set_band(0, 65,    1.5, 0.25) -- Low Shelf: pegada de bombo
+    set_band(1, 300,  -2.0, 0.35) -- Band 2: quitar carton/caja
+    set_band(2, 3000,  1.5, 0.40) -- Band 3: chasquido de caja
+    set_band(3, 10000, 1.5, 0.25) -- High Shelf: brillo limpio en hats
   elseif p == "bass" then
-    set_band(0, 4, 30,   0.0, 0.35) -- HPF 30 Hz limpio
-    set_band(1, 2, 65,   1.5, 0.40) -- peso subgrave
-    set_band(2, 2, 260, -3.0, 0.35) -- limpiar bola en 260 Hz
-    set_band(3, 3, 320,  0.0, 0.45) -- LPF 320 Hz para bajo calido y limpio
+    set_band(0, 65,    1.5, 0.25) -- Peso subgrave
+    set_band(1, 250,  -2.5, 0.35) -- Limpiar bola en 250 Hz
+    set_band(2, 800,   0.0, 0.50) -- Plano
+    set_band(3, 1500, -6.0, 0.30) -- Atenuar zumbido agudo del sinte de bajo
   elseif p == "pad" then
-    set_band(0, 4, 160,  0.0, 0.40) -- HPF 160 Hz despeja graves
-    set_band(1, 2, 300, -3.5, 0.40) -- limpieza barro
-    set_band(2, 2, 2000,-2.5, 0.45) -- hueco para voz y melodia
-    set_band(3, 3, 5800, 0.0, 0.45) -- LPF oscuro calido
+    set_band(0, 160,  -8.0, 0.25) -- Despejar graves para kick y bajo
+    set_band(1, 300,  -3.0, 0.40) -- Limpiar barro
+    set_band(2, 2000, -2.5, 0.45) -- Hueco para la voz
+    set_band(3, 6000, -4.0, 0.25) -- Suavizar agudos (pad oscuro calido)
   elseif p == "lead" then
-    set_band(0, 4, 200,  0.0, 0.40) -- HPF 200 Hz
-    set_band(1, 2, 360, -2.0, 0.35) -- limpieza medios-graves
-    set_band(2, 2, 2800, 1.5, 0.40) -- presencia definida
-    set_band(3, 1, 10000,-1.0, 0.50) -- suavizar aspereza
+    set_band(0, 200,  -8.0, 0.25) -- Despejar graves
+    set_band(1, 350,  -2.0, 0.35) -- Limpiar medios-graves
+    set_band(2, 2500,  1.5, 0.40) -- Presencia definida
+    set_band(3, 10000,-1.0, 0.25) -- Suavizar aspereza
   elseif p == "perc" then
-    set_band(0, 4, 280,  0.0, 0.40) -- HPF 280 Hz solo brillo/ritmo
-    set_band(1, 2, 500, -2.0, 0.35)
-    set_band(2, 2, 4500, 1.0, 0.40)
-    set_band(3, 1, 10000, 1.5, 0.50)
+    set_band(0, 250, -10.0, 0.25) -- Solo brillo/ritmo superior
+    set_band(1, 500,  -1.5, 0.35)
+    set_band(2, 4000,  1.0, 0.40)
+    set_band(3, 10000, 1.5, 0.25)
   elseif p == "reverb" then
-    set_band(0, 4, 240,  0.0, 0.40) -- Reverb limpia sin graves (Abbey Road)
-    set_band(1, 2, 450, -2.0, 0.40)
-    set_band(2, 2, 2500,-1.5, 0.45)
-    set_band(3, 3, 6000, 0.0, 0.45) -- Sin sibilancias en la cola
+    set_band(0, 250, -12.0, 0.25) -- Reverb limpia sin barro (Abbey Road)
+    set_band(1, 450,  -2.0, 0.40)
+    set_band(2, 2500, -1.5, 0.45)
+    set_band(3, 6000, -8.0, 0.25) -- Cola sedosa sin sibilancias
   else
     -- "keys" / Rhodes / Acordes
-    set_band(0, 4, 115,  0.0, 0.40) -- HPF 115 Hz libera kick y bajo
-    set_band(1, 2, 280, -3.0, 0.38) -- limpia taponadoras 280 Hz
-    set_band(2, 2, 2200,-2.0, 0.42) -- hueco vocal sutil
-    set_band(3, 3, 8500, 0.0, 0.45) -- roll-off vintage calido
+    set_band(0, 110,  -6.0, 0.25) -- Despejar subgraves para kick/bajo
+    set_band(1, 280,  -2.5, 0.38) -- Limpiar taponadoras 280 Hz
+    set_band(2, 2000, -2.0, 0.42) -- Hueco vocal sutil
+    set_band(3, 8000, -2.5, 0.25) -- Calidez vintage
   end
   return eq
 end
 
--- Aplica compresion real calibrada con ReaComp (parametros reales, no defaults planos)
--- profile: "drums" | "bass_sc" | "keys" | "glue"
+-- Aplica compresion real calibrada con ReaComp usando la escala EXACTA verificada de Plugin_Pack.md:
+--   Param 0 (Threshold): TrackFX_SetParam(tr, fx, 0, 10^(dB/20)) (amplitud lineal 0..2)
+--   Param 1 (Ratio):     TrackFX_SetParamNormalized(tr, fx, 1, (ratio - 1) / 99) -> 4:1 = 0.0303
+--   Param 2 (Attack):    ms / 500   -> 20 ms = 0.04
+--   Param 3 (Release):   ms / 5000  -> 100 ms = 0.02
+--   Param 8 (SignIn):    1.0 = Auxiliary Input L+R (sidechain 3/4)
+--   Param 14 (Knee):     knee_dB / 24 -> 6 dB = 0.25
+--   Param 15 (AutoMakeUp): 1.0 = ON
 function ProTools.apply_track_comp(track_ref, profile)
   local tr = resolve_track(track_ref)
   if not tr then return -1 end
   local comp = ProTools.add_fx_by_name(tr, "VST: ReaComp (Cockos)", { reuse_existing = true })
   if comp < 0 then return -1 end
   local p = tostring(profile or "keys"):lower()
-  -- Indices estandar de ReaComp: 0=Thresh, 1=Ratio, 2=Attack, 3=Release, 8=DetectorInput, 14=Wet, 16=AutoMakeup
+
+  local function set_comp(thresh_db, ratio, att_ms, rel_ms, knee_db, auto_makeup, sidechain)
+    reaper.TrackFX_SetParam(tr, comp, 0, 10 ^ (thresh_db / 20.0))
+    reaper.TrackFX_SetParamNormalized(tr, comp, 1, (math.max(1.0, ratio) - 1.0) / 99.0)
+    reaper.TrackFX_SetParamNormalized(tr, comp, 2, math.max(0.0, math.min(1.0, att_ms / 500.0)))
+    reaper.TrackFX_SetParamNormalized(tr, comp, 3, math.max(0.0, math.min(1.0, rel_ms / 5000.0)))
+    reaper.TrackFX_SetParamNormalized(tr, comp, 14, math.max(0.0, math.min(1.0, (knee_db or 6.0) / 24.0)))
+    reaper.TrackFX_SetParamNormalized(tr, comp, 15, auto_makeup and 1.0 or 0.0)
+    reaper.TrackFX_SetParamNormalized(tr, comp, 8, sidechain and 1.0 or 0.0)
+  end
+
   if p == "drums" then
-    reaper.TrackFX_SetParamNormalized(tr, comp, 0, 0.28) -- Thresh ~ -14 dB
-    reaper.TrackFX_SetParamNormalized(tr, comp, 1, 0.25) -- Ratio ~ 4:1
-    reaper.TrackFX_SetParamNormalized(tr, comp, 2, 0.06) -- Attack ~ 22 ms (deja pasar transitorio)
-    reaper.TrackFX_SetParamNormalized(tr, comp, 3, 0.08) -- Release ~ 90 ms
-    reaper.TrackFX_SetParamNormalized(tr, comp, 16, 1.0) -- Auto-makeup ON
+    set_comp(-14.0, 3.5, 20.0, 90.0, 4.0, true, false)
   elseif p == "bass_sc" then
     reaper.SetMediaTrackInfo_Value(tr, "I_NCHAN", 4)
-    reaper.TrackFX_SetParamNormalized(tr, comp, 0, 0.20) -- Thresh ~ -18 dB
-    reaper.TrackFX_SetParamNormalized(tr, comp, 1, 0.30) -- Ratio ~ 4.5:1
-    reaper.TrackFX_SetParamNormalized(tr, comp, 2, 0.005) -- Attack ultrarrapido ~ 2 ms
-    reaper.TrackFX_SetParamNormalized(tr, comp, 3, 0.09) -- Release ~ 110 ms
-    reaper.TrackFX_SetParamNormalized(tr, comp, 8, 0.5)  -- Auxiliary Input L+R (sidechain 3/4)
-    reaper.TrackFX_SetParamNormalized(tr, comp, 16, 0.0) -- Sin auto-makeup en sidechain
+    set_comp(-18.0, 4.0, 3.0, 110.0, 4.0, false, true)
   elseif p == "glue" then
-    reaper.TrackFX_SetParamNormalized(tr, comp, 0, 0.35) -- Thresh ~ -10 dB
-    reaper.TrackFX_SetParamNormalized(tr, comp, 1, 0.08) -- Ratio suave ~ 1.8:1
-    reaper.TrackFX_SetParamNormalized(tr, comp, 2, 0.08) -- Attack lento ~ 30 ms
-    reaper.TrackFX_SetParamNormalized(tr, comp, 3, 0.12) -- Release ~ 140 ms
-    reaper.TrackFX_SetParamNormalized(tr, comp, 16, 0.0)
+    set_comp(-10.0, 1.8, 30.0, 140.0, 6.0, false, false)
   else
     -- "keys" / nivelacion suave
-    reaper.TrackFX_SetParamNormalized(tr, comp, 0, 0.24) -- Thresh ~ -16 dB
-    reaper.TrackFX_SetParamNormalized(tr, comp, 1, 0.15) -- Ratio ~ 2.5:1
-    reaper.TrackFX_SetParamNormalized(tr, comp, 2, 0.04) -- Attack ~ 15 ms
-    reaper.TrackFX_SetParamNormalized(tr, comp, 3, 0.12) -- Release ~ 140 ms
-    reaper.TrackFX_SetParamNormalized(tr, comp, 16, 1.0)
+    set_comp(-16.0, 2.5, 15.0, 130.0, 6.0, true, false)
   end
   return comp
 end
@@ -1975,12 +1996,16 @@ end
 -- - Cadena Master (Bus Glue + Clipper + Limitador) y pista 'Voz Principal (REC)'
 function ProTools.mix_instrumental_for_vocals(opts)
   opts = opts or {}
-  -- 1. Cadena Master Top-Down (Bus Glue + Clipper + Limitador)
+  -- 1. Cadena Master Top-Down (Bus Glue 1.8:1 + ReaLimit verificado: Thresh -3 dB, Ceiling -1 dBTP)
   local master = reaper.GetMasterTrack(0)
   if master then
     ProTools.apply_track_comp(master, "glue")
-    ProTools.add_best_fx_for_role(master, "clipper", { reuse_existing = true })
-    ProTools.add_best_fx_for_role(master, "limiter", { reuse_existing = true })
+    local lim = ProTools.add_fx_by_name(master, "VST: ReaLimit (Cockos)", { reuse_existing = true })
+    if lim >= 0 then
+      reaper.TrackFX_SetParamNormalized(master, lim, 0, 0.7917) -- Threshold -3.0 dB
+      reaper.TrackFX_SetParamNormalized(master, lim, 1, 0.9583) -- Ceiling -1.0 dBTP
+      reaper.TrackFX_SetParamNormalized(master, lim, 2, 0.2581) -- Release 12.0 dB/sec
+    end
   end
 
   -- 2. Bus de Reverb compartido (100% wet, filtrado 240 Hz - 6 kHz)
