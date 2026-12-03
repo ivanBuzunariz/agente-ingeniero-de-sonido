@@ -1686,42 +1686,43 @@ function ProTools.apply_sound_preset(track_ref, preset_id)
   end
 
   local function try_inst(preferred_list, fallback_role)
+    -- Nunca apilar un segundo VSTi si la pista ya tiene un instrumento cargado
+    if reaper.TrackFX_GetInstrument then
+      local existing = reaper.TrackFX_GetInstrument(tr)
+      if existing and existing >= 0 then
+        local _, ename = reaper.TrackFX_GetFXName(tr, existing, "")
+        return existing, ename or ""
+      end
+    end
     for _, name in ipairs(preferred_list or {}) do
-      local idx = ProTools.add_fx_by_name(tr, name, { optional = true })
+      local idx = ProTools.add_fx_by_name(tr, name, { reuse_existing = true, optional = true })
       if idx and idx >= 0 then return idx, name end
     end
-    return ProTools.add_best_fx_for_role(tr, fallback_role or "synth_instrument")
+    return ProTools.add_best_fx_for_role(tr, fallback_role or "synth_instrument", { reuse_existing = true })
   end
 
   local inst_idx, inst_name
   if pid == "boombap_drums" or pid == "drums" then
     inst_idx, inst_name = try_inst({ "VST3i: MT-PowerDrumKit (MANDA AUDIO) (16 out)", "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
-    ProTools.add_best_fx_for_role(tr, "comp_vca", { reuse_existing = true })
     local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
     ProTools.shape_tape_character(tr, sat, "glue_warm")
-    ProTools.add_best_fx_for_role(tr, "clipper", { reuse_existing = true })
   elseif pid == "perc_top" or pid == "percussion" then
     inst_idx, inst_name = try_inst({ "VST3i: MT-PowerDrumKit (MANDA AUDIO) (16 out)", "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
-    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
-    ProTools.add_best_fx_for_role(tr, "comp_vca", { reuse_existing = true })
   elseif pid == "boombap_bass" or pid == "sub_bass" or pid == "bass" then
     inst_idx, inst_name = try_inst({ "VST3i: Odin2 (TheWaveWarden)", "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
     ProTools.shape_synth_sound(tr, inst_idx, "bass")
     local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
     ProTools.shape_tape_character(tr, sat, "glue_warm")
-    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   elseif pid == "trap_808" or pid == "808" then
     inst_idx, inst_name = try_inst({ "VST3i: Odin2 (TheWaveWarden)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)", "VST3i: OB-Xd Legacy (discoDSP)" }, "synth_instrument")
     ProTools.shape_synth_sound(tr, inst_idx, "sub")
     local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
     ProTools.shape_tape_character(tr, sat, "glue_warm")
-    ProTools.add_best_fx_for_role(tr, "clipper", { reuse_existing = true })
   elseif pid == "dark_pad" or pid == "pad" then
     inst_idx, inst_name = try_inst({ "VST3i: Odin2 (TheWaveWarden)", "VST3i: OB-Xd Legacy (discoDSP)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
     ProTools.shape_synth_sound(tr, inst_idx, "pad")
     local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
     ProTools.shape_tape_character(tr, sat, "vinyl_lofi")
-    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   elseif pid == "lofi_lead" or pid == "melody_lead" or pid == "lead" then
     inst_idx, inst_name = try_inst({ "VST3i: Odin2 (TheWaveWarden)", "VST3i: Dexed (Digital Suburban)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
     if not tostring(inst_name or ""):lower():find("dexed", 1, true) then
@@ -1729,7 +1730,6 @@ function ProTools.apply_sound_preset(track_ref, preset_id)
     end
     local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
     ProTools.shape_tape_character(tr, sat, "cassette")
-    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   elseif pid == "pluck_arp" or pid == "arp" or pid == "pluck" then
     inst_idx, inst_name = try_inst({ "VST3i: Dexed (Digital Suburban)", "VST3i: Odin2 (TheWaveWarden)", "VST3i: Surge XT (Surge Synth Team) (2->6ch)" }, "synth_instrument")
     if not tostring(inst_name or ""):lower():find("dexed", 1, true) then
@@ -1737,12 +1737,10 @@ function ProTools.apply_sound_preset(track_ref, preset_id)
     end
     local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
     ProTools.shape_tape_character(tr, sat, "vinyl_lofi")
-    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   elseif pid == "acoustic_sf2" or pid == "real_instrument" or pid == "piano" then
     inst_idx, inst_name = try_inst({ "LV2i: Fluida", "VST3i: Dexed (Digital Suburban)", "VST3i: DecentSampler (Decidedly)" }, "synth_instrument")
     local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
     ProTools.shape_tape_character(tr, sat, "vinyl_lofi")
-    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   else
     -- "boombap_rhodes" / "vintage_keys" / "keys": Dexed (E-Piano DX7 real) o Fluida + cinta vinilo
     inst_idx, inst_name = try_inst({ "VST3i: Dexed (Digital Suburban)", "LV2i: Fluida", "VST3i: Odin2 (TheWaveWarden)", "VST3i: OB-Xd Legacy (discoDSP)" }, "synth_instrument")
@@ -1751,7 +1749,6 @@ function ProTools.apply_sound_preset(track_ref, preset_id)
     end
     local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
     ProTools.shape_tape_character(tr, sat, "vinyl_lofi")
-    ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
   end
 
   return { instrument_idx = inst_idx, instrument = inst_name, source = "curated_chain", preset = pid }
