@@ -153,64 +153,64 @@ ProContext._plugin_cache = {
 -- nativos Linux de alta calidad primero).
 local TOPOLOGY_RULES = {
   eq_corrective = {
-    patterns = { "pro%-q", "tdr nova", "nova", "zl equalizer", "lsp para", "lsp graphic", "eq10q", "calf equalizer", "re%?eq", "reaeq" },
-    fallback = { "JS: ReEQ", "VST: ReaEQ (Cockos)" },
+    patterns = { "pro%-q", "zl equalizer", "tdr nova", "nova", "para.*equalizer.*stereo", "graphic.*equalizer.*stereo", "lsp para", "eq10q", "calf equalizer", "re%?eq", "reaeq" },
+    fallback = { "VST: ReaEQ (Cockos)", "JS: ReEQ" },
   },
   eq_color = {
-    patterns = { "pultec", "rare", "bax", "slickeq", "tdr slick", "puigtec", "sie%-q", "eqp", "neve", "1073", "brit", "maag", "luftikus" },
+    patterns = { "pultec", "rare", "bax", "slickeq", "tdr slick", "puigtec", "sie%-q", "eqp", "neve", "1073", "brit", "maag", "luftikus", "airwindows", "zl equalizer" },
     fallback = { "JS: ReEQ", "VST: ReaEQ (Cockos)" },
   },
   ms_control = {
-    patterns = { "pro%-q", "ozone imager", "imager", "m/s", "mid/side", "mid%-side", "stereo", "monomaker", "wider", "lsp phase", "a1stereocontrol" },
+    patterns = { "pro%-q", "ozone imager", "imager", "mid/side", "mid%-side", "monomaker", "wider", "a1stereocontrol", "phase detector", "ms%-matrix" },
     fallback = { "JS: Stereo Width", "JS: ReEQ" },
   },
   comp_fet = {
-    patterns = { "fetish", "1176", "cla%-76", "fet", "76", "xtressor", "distressor", "khs comp" },
+    patterns = { "fetish", "1176", "cla%-76", "xtressor", "distressor", "zamcompx2", "compressor stereo", "khs comp" },
     fallback = { "VST: ReaComp (Cockos)" },
   },
   comp_opto = {
-    patterns = { "lala", "la%-2a", "la2a", "opto", "cla%-2a", "optical", "kotelnikov", "molot" },
+    patterns = { "lala", "la%-2a", "la2a", "opto", "cla%-2a", "optical", "kotelnikov", "molot", "zamcompx2", "compressor stereo" },
     fallback = { "VST: ReaComp (Cockos)" },
   },
   comp_vca = {
-    patterns = { "busterse", "ssl", "g%-bus", "api 2500", "2500", "vca", "glue", "bus comp", "lsp comp", "compressor", "reacomp" },
+    patterns = { "busterse", "ssl", "g%-bus", "api 2500", "2500", "vca", "glue", "bus comp", "compressor stereo", "zamcompx2", "reacomp" },
     fallback = { "VST: ReaComp (Cockos)" },
   },
   comp_varimu = {
-    patterns = { "mjuc", "vari%-mu", "varimu", "fairchild", "670", "manley", "tube comp", "ksh", "fircomp" },
+    patterns = { "mjuc", "vari%-mu", "varimu", "fairchild", "670", "manley", "tube comp", "fircomp", "zamcompx2", "compressor stereo" },
     fallback = { "VST: ReaComp (Cockos)" },
   },
   comp_multiband = {
-    patterns = { "pro%-mb", "multiband", "ott", "lsp mb", "c4", "c6", "tdr nova", "reaxcomp" },
+    patterns = { "pro%-mb", "multiband compressor stereo", "multiband compressor", "gott compressor", "ott", "c4", "c6", "tdr nova", "reaxcomp" },
     fallback = { "VST: ReaXcomp (Cockos)" },
   },
   deesser = {
-    patterns = { "pro%-ds", "de%-ess", "deess", "sibilance", "lisp", "tdr nova", "lsp.*deess", "airwindows.*deess" },
+    patterns = { "pro%-ds", "deesser stereo", "de%-ess", "deess", "sibilance", "lisp", "tdr nova" },
     fallback = { "JS: De-esser", "VST: ReaComp (Cockos)" },
   },
   saturator = {
-    patterns = { "saturn", "black box", "ivgi", "sdrr", "decapitator", "tape", "chow", "tube", "saturat", "overdrive", "warm", "airwindows.*tape", "airwindows.*drive" },
+    patterns = { "chowtapemodel", "saturn", "black box", "ivgi", "sdrr", "decapitator", "zamautosat", "zamtube", "wolf%-shaper", "airwindows", "tape", "tube", "saturat", "overdrive" },
     fallback = { "JS: Saturation", "JS: Soft Clipper/Limiter" },
   },
   clipper = {
-    patterns = { "kclip", "standardclip", "gclip", "freeclip", "flatline", "sir.*clip", "clipper", "clip", "airwindows.*clip" },
+    patterns = { "kclip", "standardclip", "gclip", "freeclip", "flatline", "clipper stereo", "sir.*clip", "clipper" },
     fallback = { "JS: Soft Clipper/Limiter" },
   },
   limiter = {
-    patterns = { "pro%-l", "ozone.*maxim", "limited%-z", "loudmax", "limiter", "l2", "l1", "barricade", "elephant", "lsp limit", "realimit" },
+    patterns = { "pro%-l", "ozone.*maxim", "limited%-z", "limiter stereo", "zamaximx2", "loudmax", "l2", "l1", "barricade", "elephant", "realimit" },
     fallback = { "VST: ReaLimit (Cockos)", "JS: Master Limiter" },
   },
   reverb = {
-    patterns = { "valhalla", "vintageverb", "pro%-r", "dragonfly", "orilriver", "tal%-reverb", "raum", "plate", "hall", "room", "reverb", "reaverbate" },
+    patterns = { "valhalla", "vintageverb", "pro%-r", "dragonfly plate", "dragonfly room", "dragonfly hall", "orilriver", "tal%-reverb", "raum", "plate", "room", "hall", "reverb", "reaverbate" },
     fallback = { "VST: ReaVerbate (Cockos)" },
   },
   delay = {
-    patterns = { "valhalla.*delay", "timeless", "echoboy", "h%-delay", "replika", "supermassive", "tal%-dub", "delay", "echo", "readelay" },
+    patterns = { "valhalla.*delay", "timeless", "echoboy", "chowmatrix", "artistic delay stereo", "zamdelay", "h%-delay", "replika", "supermassive", "tal%-dub", "readelay" },
     fallback = { "VST: ReaDelay (Cockos)" },
   },
   drum_instrument = {
     only_instruments = true,
-    patterns = { "mt%-power", "powerdrumkit", "sitala", "drumgizmo", "ssd", "addictive drum", "superior drum", "ezdrummer", "reasyndr", "multi%-sampler", "reasamplomatic", "sampler" },
+    patterns = { "mt%-power", "powerdrumkit", "sitala", "drumgizmo", "ssd", "addictive drum", "superior drum", "ezdrummer", "reasyndr", "multi%-sampler.*stereo", "reasamplomatic" },
     fallback = { "VSTi: ReaSynDr (Cockos) (4 out)", "VSTi: ReaSamplOmatic5000 (Cockos)" },
   },
   synth_instrument = {
@@ -401,17 +401,21 @@ local function classify_plugins_by_topology(all_plugins)
           end
         end
         if best_rank then
+          -- Penalizar variantes estrictamente Mono frente a Stereo para no colapsar buses/pistas estereo
+          local mono_penalty = (lname:find("%f[%w]mono%f[%W]") ~= nil and not lname:find("monomaker")) and 1 or 0
           matches[#matches + 1] = {
             add_name = plug.add_name,
             name = plug.name,
             format = plug.format,
             pattern_rank = best_rank,
+            mono_penalty = mono_penalty,
             fmt_rank = format_priority(plug.format),
           }
         end
       end
     end
     table.sort(matches, function(a, b)
+      if a.mono_penalty ~= b.mono_penalty then return a.mono_penalty < b.mono_penalty end
       if a.pattern_rank ~= b.pattern_rank then return a.pattern_rank < b.pattern_rank end
       if a.fmt_rank ~= b.fmt_rank then return a.fmt_rank < b.fmt_rank end
       return a.name < b.name
