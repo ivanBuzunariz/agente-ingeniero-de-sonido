@@ -31,6 +31,9 @@ jobs:
         run: |
           find ReaAssist -name '*.lua' -print0 | xargs -0 -n1 luac -p
 
+      - name: Tests de ProTools
+        run: lua tests/test_protools.lua
+
       - name: Comprobar sintaxis del servidor
         run: node --check server.mjs
 

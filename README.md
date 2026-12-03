@@ -46,7 +46,31 @@ Este fork convierte esa base en un **agente de producción musical** que:
 
 ## Instalación
 
-1. Clona el repositorio dentro de la carpeta de scripts de REAPER, o copia la carpeta `ReaAssist/` completa a `Scripts/agente-ingeniero-de-sonido/`.
+### Automática (recomendada)
+
+```bash
+./install.sh            # copia el paquete y crea el .venv
+./install.sh --no-venv  # solo copia; el entorno Python lo creas después
+```
+
+El instalador copia `ReaAssist/` a `~/.config/REAPER/Scripts/ReaAssistant_Pro/`,
+siembra el motor nativo desde `Helper-Engine/1.0.4` (evita la descarga del primer
+arranque) y ejecuta `setup.sh`. Conserva `Data/`, `.venv/` y `Recovery/` de una
+instalación previa. Si tu REAPER usa otra ruta:
+
+```bash
+REAPER_RESOURCE=/ruta/a/REAPER ./install.sh
+```
+
+Para desinstalar:
+
+```bash
+./uninstall.sh
+```
+
+### Manual
+
+1. Copia la carpeta `ReaAssist/` completa a `~/.config/REAPER/Scripts/ReaAssistant_Pro/`.
 2. Instala el entorno Python:
 
    ```bash
@@ -57,7 +81,7 @@ Este fork convierte esa base en un **agente de producción musical** que:
    El script crea `.venv/`, instala `requirements.txt` y verifica `audio_ears.py` con un WAV de prueba.
 
 3. En REAPER: `Actions > Show action list > New action > Load ReaScript...` y selecciona
-   `ReaAssist/ReaAssistant_Pro.lua`.
+   `ReaAssistant_Pro.lua`.
 4. Al primer arranque, configura tu proveedor y modelo en *Settings*.
 5. (Opcional) Abre el visor local:
 
@@ -93,6 +117,28 @@ server.mjs, preview.html        # Visor local
 3. **Decisión**: el prompt aplica el doble criterio músico/ingeniero y genera un script Lua con `ProTools.*`.
 4. **Ejecución**: el script corre en el sandbox de ReaAssist.
 5. **Auditoría**: `ProTools.request_verification(...)` vuelve a medir y compara antes/después (máximo 3 ciclos).
+
+## Tests
+
+Los tests cubren las funciones puras de `ProTools` (teoría musical, voice leading,
+búsqueda de pistas) con un mock de la API de REAPER:
+
+```bash
+lua tests/test_protools.lua
+```
+
+El CI (`.github/workflows/ci.yml`) ejecuta además `luac -p` sobre todos los `.lua`,
+`node --check`, `py_compile` y `shellcheck`.
+
+## Seguridad
+
+- El visor local escucha en `127.0.0.1` por defecto. `HOST=0.0.0.0` lo expone a la red sin autenticación.
+- Los scripts Lua generados por el modelo corren en el sandbox de ReaAssist. Aun así, revisa
+  cualquier script que toque archivos o rutas antes de ejecutarlo.
+- Las claves de API se guardan en el ExtState de REAPER. `generate_sample` las pasa al proceso
+  de Python por línea de comandos; en un equipo multiusuario eso puede ser visible en `ps`.
+  Si te preocupa, usa un proveedor local o un usuario dedicado.
+- `ProEars` lanza Python con `ExecProcess` y comillas simples; los argumentos se escapan.
 
 ## Estado y limitaciones
 

@@ -1645,7 +1645,9 @@ function ProTools.load_fx_chain(track_ref, chain_name)
   local tr = resolve_track(track_ref)
   if not tr then error("load_fx_chain: pista no encontrada", 0) end
   local cname = tostring(chain_name or ""):match("^%s*(.-)%s*$")
-  if cname == "" then return -1 end
+  -- Solo un nombre de archivo: nunca rutas ni traversal fuera de FXChains/.
+  cname = cname:match("([^/\\]+)$") or ""
+  if cname == "" or cname:find("%.%.") then return -1 end
   if not cname:lower():match("%.rfxchain$") then
     cname = cname .. ".RfxChain"
   end
