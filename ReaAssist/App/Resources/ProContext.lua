@@ -215,7 +215,7 @@ local TOPOLOGY_RULES = {
   },
   synth_instrument = {
     only_instruments = true,
-    patterns = { "surge", "vital", "ob%-xd", "dexed", "decent", "serum", "diva", "helm", "odin", "zebralette", "synth1", "sforzando", "sfizz", "reasynth" },
+    patterns = { "odin", "surge", "vital", "ob%-xd", "dexed", "fluidsynth", "decent", "serum", "diva", "helm", "zebralette", "synth1", "sforzando", "sfizz", "reasynth" },
     fallback = { "VSTi: ReaSynth (Cockos)" },
   },
 }
