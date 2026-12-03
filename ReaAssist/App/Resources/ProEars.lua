@@ -11,7 +11,7 @@ local SEP = package.config:sub(1, 1)
 ProEars.WAV_DIR     = "/dev/shm"
 ProEars.WAV_PATTERN = "reaper_analysis"
 ProEars.WAV_PATH    = "/dev/shm/reaper_analysis.wav"
-ProEars.MAX_CYCLES  = 3
+ProEars.MAX_CYCLES  = 1
 
 -- Base64 de REAPER para WAV 24-bit PCM ("evaw" + 0x18 + 0x00)
 local REAPER_WAV24_FORMAT = "ZXZhdxgA"
@@ -560,61 +560,85 @@ function ProEars.on_turn_complete(dmsg, assistant_text, ran_ok)
   local cycle_now = st.loop_cycle
   local max_cycles = st.loop_max_cycles or ProEars.MAX_CYCLES
 
-  -- Esperar 1 tick de REAPER para que los plugins/faders recien modificados se estabilicen
-  reaper.defer(function()
+  -- Esperar varios ticks de REAPER (~0.4 s) para que todos los VST3 recien insertados
+  -- inicialicen sus buffers antes del render offline (evita cierres/crashes en Linux)
+  local ticks_left = 12
+  local function deferred_verify()
     if ProEars.state.loop_stop_requested then
       ProEars.state.loop_active = false
       return
     end
-    if S and S.status ~= "idle" then return end
+    if ticks_left > 0 then
+      ticks_left = ticks_left - 1
+      reaper.defer(deferred_verify)
+      return
+    end
+    local ok_step, step_err = pcall(function()
+      if S and S.status ~= "idle" then
+        ProEars.state.loop_active = false
+        return
+      end
 
-    local before = ProEars.state.last_result
-    local after, raw_json, err = ProEars.analyze_now(0, { scope = ProEars.state.scope })
-    if not after or not raw_json then
-      ProEars.state.loop_active = false
+      local before = ProEars.state.last_result
+      local after, raw_json, err = ProEars.analyze_now(0, { scope = ProEars.state.scope })
+      if not after or not raw_json then
+        ProEars.state.loop_active = false
+        if S and S.display_messages then
+          S.display_messages[#S.display_messages + 1] = {
+            role = "assistant",
+            content = "[ReaAssistant Pro — Verificacion Ciclo " .. cycle_now .. "/" .. max_cycles
+              .. "] No se pudo re-medir el espectro: " .. tostring(err),
+          }
+        end
+        return
+      end
+
+      local delta_txt = ProEars.format_delta_summary(before, after)
+      ProEars.state.last_delta_text = delta_txt
+
+      -- Publicar comparativa Antes vs Despues en el chat
       if S and S.display_messages then
         S.display_messages[#S.display_messages + 1] = {
           role = "assistant",
-          content = "[ReaAssistant Pro — Verificacion Ciclo " .. cycle_now .. "/" .. max_cycles
-            .. "] No se pudo re-medir el espectro: " .. tostring(err),
+          content = string.format(
+            "[ReaAssistant Pro — Auditoria Espectral Ciclo %d/%d]\n%s",
+            cycle_now, max_cycles, delta_txt or ProEars.state.status_text
+          ),
         }
+        S.scroll_to_bottom = true
       end
-      return
-    end
 
-    local delta_txt = ProEars.format_delta_summary(before, after)
-    ProEars.state.last_delta_text = delta_txt
-
-    -- Publicar comparativa Antes vs Despues en el chat
-    if S and S.display_messages then
-      S.display_messages[#S.display_messages + 1] = {
-        role = "assistant",
-        content = string.format(
-          "[ReaAssistant Pro — Auditoria Espectral Ciclo %d/%d]\n%s",
-          cycle_now, max_cycles, delta_txt or ProEars.state.status_text
-        ),
-      }
-      S.scroll_to_bottom = true
-    end
-
-    -- Reenviar automaticamente a Gemini para evaluar si cumple objetivos o refinar
-    if type(Net) == "table" and type(Net.send_to_api) == "function" then
-      local verify_prompt = string.format(
-        "[AUDITORIA ESPECTRAL AUTOMATICA — CICLO %d/%d]\n"
-          .. "Se ejecutaron tus cambios anteriores y se volvio a medir /dev/shm/reaper_analysis.wav.\n"
-          .. "Comparativa Antes vs Despues:\n%s\n\n"
-          .. "Evalua el nuevo AUDIO_EARS_JSON frente a los objetivos del genero y el Manual Integral "
-          .. "(LUFS, True Peak <= -0.3 dBTP, correlacion de fase y subgraves <130 Hz >= 0.85, y las 7 bandas).\n"
-          .. "- Si ya se alcanzaron los objetivos con margen saludable, responde un resumen breve y termina con la etiqueta exacta [VERIFICATION_COMPLETE] sin generar mas codigo Lua.\n"
-          .. "- Si aun hay desviaciones claras (p. ej. mud_boxiness, sibilance > -14 dB, LUFS lejos del objetivo o subgraves fuera de fase), aplica un ajuste fino en un unico bloque ```lua.",
-        cycle_now, max_cycles, delta_txt or "(primera medicion)"
-      )
-      ProEars.state._next_send_is_verification = true
-      Net.send_to_api(verify_prompt, { force_provider = true })
-    else
+      -- Reenviar automaticamente a Gemini (protegido con pcall para no cerrar el script)
+      if type(Net) == "table" and type(Net.send_to_api) == "function" then
+        local verify_prompt = string.format(
+          "[AUDITORIA ESPECTRAL AUTOMATICA — CICLO %d/%d]\n"
+            .. "Se ejecutaron tus cambios anteriores y se volvio a medir /dev/shm/reaper_analysis.wav.\n"
+            .. "Comparativa Antes vs Despues:\n%s\n\n"
+            .. "Evalua el nuevo AUDIO_EARS_JSON frente a los objetivos del genero y el Manual Integral "
+            .. "(LUFS, True Peak <= -0.3 dBTP, correlacion de fase y subgraves <130 Hz >= 0.85, y las 7 bandas).\n"
+            .. "- Si ya se alcanzaron los objetivos con margen saludable, responde un resumen breve y termina con la etiqueta exacta [VERIFICATION_COMPLETE] sin generar mas codigo Lua.\n"
+            .. "- Si aun hay desviaciones claras (p. ej. mud_boxiness, sibilance > -14 dB, LUFS lejos del objetivo o subgraves fuera de fase), aplica un ajuste fino en un unico bloque ```lua y cierra con [VERIFICATION_COMPLETE].",
+          cycle_now, max_cycles, delta_txt or "(primera medicion)"
+        )
+        ProEars.state._next_send_is_verification = true
+        local send_ok, send_err = pcall(Net.send_to_api, verify_prompt, {
+          attachments = {},
+          force_provider = true,
+        })
+        if not send_ok then
+          ProEars.state.loop_active = false
+          ProEars.state.last_error = tostring(send_err)
+        end
+      else
+        ProEars.state.loop_active = false
+      end
+    end)
+    if not ok_step then
       ProEars.state.loop_active = false
+      ProEars.state.last_error = tostring(step_err)
     end
-  end)
+  end
+  reaper.defer(deferred_verify)
 end
 
 return ProEars

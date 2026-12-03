@@ -7558,7 +7558,7 @@ end)
 -- == "1" pattern: default OFF for a fresh install
 prefs = {
   auto_run         = reaper.GetExtState(CFG.EXT_NS, "auto_run")         ~= "0",  -- default on in ReaAssistant Pro
-  auto_backup      = reaper.GetExtState(CFG.EXT_NS, "auto_backup")      ~= "0",  -- default on
+  auto_backup      = reaper.GetExtState(CFG.EXT_NS, "auto_backup")      == "1",  -- default off so unsaved projects never block auto_run
   show_details     = reaper.GetExtState(CFG.EXT_NS, "show_details")     == "1",  -- default off
   custom_instructions_enabled = reaper.GetExtState(CFG.EXT_NS, "custom_instructions_enabled") == "1", -- default off
   debug_logging    = reaper.GetExtState(CFG.EXT_NS, "debug_logging")    == "1",  -- default off; verbose request/response logging is opt-in
