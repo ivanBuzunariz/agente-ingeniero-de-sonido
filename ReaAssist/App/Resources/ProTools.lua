@@ -1222,6 +1222,225 @@ function ProTools.setup_vocal_delay_bus(vocal_ref, opts)
 end
 
 -- -----------------------------------------------------------------------------
+-- 5B. ESTRUCTURA DE CANCION COMPLETA, MELODIA, FILLS Y DISENO SONORO / PRESETS
+-- -----------------------------------------------------------------------------
+
+-- Crea regiones coloreadas en REAPER para estructurar una instrumental completa
+-- sections = { { name = "Intro", start_bar = 1, bars = 4, color = "#64748B" }, ... }
+function ProTools.create_section_regions(sections, beats_per_bar)
+  beats_per_bar = tonumber(beats_per_bar) or 4
+  local created = 0
+  for _, sec in ipairs(sections or {}) do
+    local start_bar = math.max(1, math.floor(tonumber(sec.start_bar) or 1))
+    local bars      = math.max(1, math.floor(tonumber(sec.bars) or 4))
+    local start_qn  = (start_bar - 1) * beats_per_bar
+    local end_qn    = start_qn + bars * beats_per_bar
+    local t0 = reaper.TimeMap2_QNToTime(0, start_qn)
+    local t1 = reaper.TimeMap2_QNToTime(0, end_qn)
+    local col = 0
+    if type(sec.color) == "string" then
+      local hex = sec.color:gsub("^#", "")
+      if #hex == 6 then
+        local r = tonumber(hex:sub(1, 2), 16) or 100
+        local g = tonumber(hex:sub(3, 4), 16) or 120
+        local b = tonumber(hex:sub(5, 6), 16) or 200
+        col = reaper.ColorToNative(r, g, b) | 0x1000000
+      end
+    end
+    reaper.AddProjectMarker2(0, true, t0, t1, tostring(sec.name or ("Seccion " .. tostring(created + 1))), -1, col)
+    created = created + 1
+  end
+  reaper.UpdateTimeline()
+  return created
+end
+
+-- Busca y carga un preset del plugin por palabra clave (ej. "bass", "piano", "pad", "rhodes") o indice
+function ProTools.select_preset(track_ref, fx_idx, query_or_index)
+  local tr = resolve_track(track_ref)
+  if not tr or not fx_idx or fx_idx < 0 then return false, "" end
+  if type(query_or_index) == "number" then
+    local ok = reaper.TrackFX_SetPresetByIndex(tr, fx_idx, math.floor(query_or_index))
+    local _, pname = reaper.TrackFX_GetPreset(tr, fx_idx, "")
+    return ok == true, pname or ""
+  end
+  local q = tostring(query_or_index or ""):lower():match("^%s*(.-)%s*$")
+  if q == "" then return false, "" end
+
+  -- Intento directo por nombre exacto primero
+  if reaper.TrackFX_SetPreset(tr, fx_idx, tostring(query_or_index)) then
+    local _, pname = reaper.TrackFX_GetPreset(tr, fx_idx, "")
+    return true, pname or tostring(query_or_index)
+  end
+
+  local orig_idx, num_presets = reaper.TrackFX_GetPresetIndex(tr, fx_idx)
+  num_presets = tonumber(num_presets) or 0
+  if num_presets <= 0 then return false, "" end
+
+  -- Dividir consulta en palabras clave (ej. "ep|rhodes|keys|piano")
+  local keywords = {}
+  for kw in q:gmatch("[^|,;/]+") do
+    local k = kw:match("^%s*(.-)%s*$")
+    if k ~= "" then keywords[#keywords + 1] = k end
+  end
+
+  local limit = math.min(num_presets, 160)
+  for i = 0, limit - 1 do
+    reaper.TrackFX_SetPresetByIndex(tr, fx_idx, i)
+    local _, pname = reaper.TrackFX_GetPreset(tr, fx_idx, "")
+    local lp = tostring(pname or ""):lower()
+    for _, kw in ipairs(keywords) do
+      if lp:find(kw, 1, true) then
+        return true, pname or ""
+      end
+    end
+  end
+
+  -- Restaurar preset original si no hubo coincidencia
+  if orig_idx and orig_idx >= 0 then
+    reaper.TrackFX_SetPresetByIndex(tr, fx_idx, orig_idx)
+  end
+  return false, ""
+end
+
+-- Moldea parametros de sintetizador (filtro, envolvente, calidez) para evitar sonidos Init crudos
+-- role: "bass" | "sub" | "keys" | "piano" | "pad" | "lead" | "pluck"
+function ProTools.shape_synth_sound(track_ref, fx_idx, role)
+  local tr = resolve_track(track_ref)
+  if not tr or not fx_idx or fx_idx < 0 then return false end
+  local r = tostring(role or "keys"):lower()
+  local setp = function(q, v) ProTools.set_fx_param_by_name(tr, fx_idx, q, v) end
+
+  if r == "bass" or r == "sub" or r == "808" then
+    ProTools.select_preset(tr, fx_idx, "sub|808|bass|moog|low")
+    setp("cutoff", 0.28)
+    setp("resonance", 0.15)
+    setp("attack", 0.02)
+    setp("decay", 0.45)
+    setp("sustain", 0.72)
+    setp("release", 0.22)
+    setp("drive", 0.25)
+  elseif r == "pad" or r == "atmos" or r == "atmosphere" then
+    ProTools.select_preset(tr, fx_idx, "pad|warm|string|atmos|sweep|dark")
+    setp("cutoff", 0.38)
+    setp("resonance", 0.12)
+    setp("attack", 0.48)
+    setp("decay", 0.55)
+    setp("sustain", 0.80)
+    setp("release", 0.62)
+  elseif r == "pluck" or r == "arp" then
+    ProTools.select_preset(tr, fx_idx, "pluck|bell|mallet|kalimba|harp|arp")
+    setp("cutoff", 0.52)
+    setp("resonance", 0.18)
+    setp("attack", 0.01)
+    setp("decay", 0.28)
+    setp("sustain", 0.15)
+    setp("release", 0.28)
+  elseif r == "lead" or r == "melody" then
+    ProTools.select_preset(tr, fx_idx, "lead|flute|brass|horn|synth|solo|bell")
+    setp("cutoff", 0.62)
+    setp("resonance", 0.20)
+    setp("attack", 0.04)
+    setp("decay", 0.40)
+    setp("sustain", 0.68)
+    setp("release", 0.30)
+  else
+    -- "keys" / "piano" / "rhodes" / "ep"
+    ProTools.select_preset(tr, fx_idx, "rhodes|e.piano|epiano|piano|keys|wurli|organ|clav")
+    setp("cutoff", 0.48)
+    setp("resonance", 0.10)
+    setp("attack", 0.02)
+    setp("decay", 0.42)
+    setp("sustain", 0.45)
+    setp("release", 0.36)
+  end
+  return true
+end
+
+-- Genera una melodia / contramelodia musical en escala con silencios y pregunta-respuesta
+function ProTools.insert_melody(track_ref, opts)
+  opts = opts or {}
+  local root     = tostring(opts.root or "C")
+  local mode     = tostring(opts.mode or "minor")
+  local octave   = tonumber(opts.octave) or 4
+  local bars     = math.max(1, math.floor(tonumber(opts.bars) or 8))
+  local start_qn = tonumber(opts.start_qn) or 0
+  local total_qn = bars * 4
+  local item, take = ProTools.create_midi_item(track_ref, start_qn, total_qn, opts.name or "Melody")
+
+  local scale_low  = ProTools.get_scale_notes(root, mode, octave)
+  local scale_high = ProTools.get_scale_notes(root, mode, octave + 1)
+  local pool = {}
+  for _, p in ipairs(scale_low) do pool[#pool + 1] = p end
+  for _, p in ipairs(scale_high) do pool[#pool + 1] = p end
+
+  -- Fraseo musical pregunta (compas par) y respuesta con aire (compas impar)
+  local motif_a = {
+    { deg = 1, qn = 0.0,  len = 0.75, vel = 94 },
+    { deg = 3, qn = 0.75, len = 0.50, vel = 86 },
+    { deg = 5, qn = 1.50, len = 0.75, vel = 98 },
+    { deg = 4, qn = 2.50, len = 0.50, vel = 84 },
+    { deg = 3, qn = 3.00, len = 0.85, vel = 90 },
+  }
+  local motif_b = {
+    { deg = 5, qn = 0.50, len = 0.50, vel = 92 },
+    { deg = 6, qn = 1.00, len = 0.75, vel = 96 },
+    { deg = 5, qn = 2.00, len = 0.50, vel = 88 },
+    { deg = 2, qn = 2.50, len = 1.10, vel = 82 },
+  }
+  local motif_peak = {
+    { deg = 8, qn = 0.0,  len = 0.75, vel = 104 },
+    { deg = 7, qn = 0.75, len = 0.50, vel = 94 },
+    { deg = 5, qn = 1.50, len = 1.00, vel = 98 },
+    { deg = 3, qn = 2.75, len = 0.90, vel = 86 },
+  }
+
+  local notes = {}
+  for bar = 0, bars - 1 do
+    local b0 = start_qn + bar * 4
+    local m
+    if bar % 4 == 0 then m = motif_a
+    elseif bar % 4 == 1 then m = motif_b
+    elseif bar % 4 == 2 then m = motif_peak
+    else m = { { deg = 1, qn = 0.0, len = 1.5, vel = 88 } } -- reposo en compas 4
+    end
+    for _, step in ipairs(m) do
+      local pitch = pool[step.deg] or pool[1] or 60
+      notes[#notes + 1] = {
+        pitch = pitch,
+        start_qn = b0 + step.qn,
+        len_qn = step.len,
+        vel = step.vel,
+      }
+    end
+  end
+
+  ProTools.insert_notes(take, notes, { vel_jitter = 6, timing_ms = 12 })
+  return item, take
+end
+
+-- Genera un redoble / fill de bateria de 1 compas para transiciones entre secciones
+function ProTools.insert_drum_fill(track_ref, opts)
+  opts = opts or {}
+  local start_qn = tonumber(opts.start_qn) or 0
+  local item, take = ProTools.create_midi_item(track_ref, start_qn, 4, opts.name or "Drum Fill")
+  local KICK, SNARE, LTOM, MTOM, HTOM, CRASH = 36, 38, 45, 47, 50, 49
+  local notes = {
+    { pitch = KICK,  start_qn = start_qn + 0.0,  len_qn = 0.25, vel = 120 },
+    { pitch = SNARE, start_qn = start_qn + 1.0,  len_qn = 0.25, vel = 116 },
+    { pitch = SNARE, start_qn = start_qn + 2.0,  len_qn = 0.2,  vel = 96 },
+    { pitch = SNARE, start_qn = start_qn + 2.25, len_qn = 0.2,  vel = 104 },
+    { pitch = HTOM,  start_qn = start_qn + 2.5,  len_qn = 0.2,  vel = 108 },
+    { pitch = MTOM,  start_qn = start_qn + 2.75, len_qn = 0.2,  vel = 112 },
+    { pitch = LTOM,  start_qn = start_qn + 3.0,  len_qn = 0.25, vel = 116 },
+    { pitch = SNARE, start_qn = start_qn + 3.25, len_qn = 0.2,  vel = 118 },
+    { pitch = SNARE, start_qn = start_qn + 3.5,  len_qn = 0.2,  vel = 124 },
+    { pitch = KICK,  start_qn = start_qn + 3.75, len_qn = 0.2,  vel = 122 },
+  }
+  ProTools.insert_notes(take, notes, { vel_jitter = 4, timing_ms = 8 })
+  return item, take
+end
+
+-- -----------------------------------------------------------------------------
 -- 6. DISPARO DEL BUCLE DE VERIFICACION ESPECTRAL DESDE EL SCRIPT DE GEMINI
 -- -----------------------------------------------------------------------------
 function ProTools.request_verification(opts)
