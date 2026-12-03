@@ -1695,13 +1695,13 @@ function ProTools.apply_sound_preset(track_ref, preset_id)
 
   local inst_idx, inst_name
   if pid == "boombap_drums" or pid == "drums" then
-    inst_idx, inst_name = try_inst({ "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
+    inst_idx, inst_name = try_inst({ "VST3i: MT-PowerDrumKit (MANDA AUDIO) (16 out)", "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
     ProTools.add_best_fx_for_role(tr, "comp_vca", { reuse_existing = true })
     local sat = ProTools.add_best_fx_for_role(tr, "saturator", { reuse_existing = true })
     ProTools.shape_tape_character(tr, sat, "glue_warm")
     ProTools.add_best_fx_for_role(tr, "clipper", { reuse_existing = true })
   elseif pid == "perc_top" or pid == "percussion" then
-    inst_idx, inst_name = try_inst({ "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
+    inst_idx, inst_name = try_inst({ "VST3i: MT-PowerDrumKit (MANDA AUDIO) (16 out)", "VSTi: Sitala (Decomposer) (32 out)", "VSTi: ReaSynDr (Cockos) (4 out)" }, "drum_instrument")
     ProTools.add_best_fx_for_role(tr, "eq_corrective", { reuse_existing = true })
     ProTools.add_best_fx_for_role(tr, "comp_vca", { reuse_existing = true })
   elseif pid == "boombap_bass" or pid == "sub_bass" or pid == "bass" then

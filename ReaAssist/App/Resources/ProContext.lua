@@ -210,7 +210,7 @@ local TOPOLOGY_RULES = {
   },
   drum_instrument = {
     only_instruments = true,
-    patterns = { "sitala", "drumgizmo", "mt%-power", "ssd", "addictive drum", "superior drum", "ezdrummer", "reasyndr", "multi%-sampler", "reasamplomatic", "sampler" },
+    patterns = { "mt%-power", "powerdrumkit", "sitala", "drumgizmo", "ssd", "addictive drum", "superior drum", "ezdrummer", "reasyndr", "multi%-sampler", "reasamplomatic", "sampler" },
     fallback = { "VSTi: ReaSynDr (Cockos) (4 out)", "VSTi: ReaSamplOmatic5000 (Cockos)" },
   },
   synth_instrument = {
