@@ -1,8 +1,17 @@
 {
   "name": "reaassistant-pro-reaper-linux",
-  "version": "1.0.0",
+  "version": "1.6.5",
   "private": true,
   "type": "module",
+  "description": "Visor local del proyecto ReaAssistant Pro (fork de ReaAssist para REAPER en Linux).",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ivanBuzunariz/agente-ingeniero-de-sonido.git"
+  },
+  "license": "SEE LICENSE IN ReaAssist/App/LICENSE.txt",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs",

@@ -1,42 +1,119 @@
-# mbriggs-reaper
+# ReaAssistant Pro
 
-REAPER scripts and tools by [Michael Briggs](https://michaelbriggs.audio).
+**Fork de [ReaAssist](https://github.com/michaelbriggsaudio/mbriggs-reaper) orientado a producción musical completa dentro de REAPER (Linux): composición MIDI, edición vocal, mezcla Top-Down y mastering con los plugins reales del DAW.**
 
-Distributed via [ReaPack](https://reapack.com) and via direct download from this repository.
+> Este repositorio es un **fork** de ReaAssist, creado por [Michael Briggs](https://michaelbriggs.audio).
+> Todo el crédito del motor original, la interfaz, el runtime de código y el sandbox es suyo.
+> Este fork añade una capa de producción musical sobre esa base. Lee la sección
+> [Créditos y licencia](#créditos-y-licencia) antes de redistribuir nada.
 
-## Packages
+---
 
-### ReaAssist
+## Qué es
 
-The session-aware workflow assistant for REAPER. Reads your project, dials in plugin parameters, writes Lua and JSFX, and runs scripts for you, all from inside the DAW.
+ReaAssist es un asistente de REAPER que lee el estado real del proyecto, genera Lua/JSFX
+y configura plugins a partir de instrucciones en lenguaje natural. La versión original está
+pensada como herramienta de *workflow* y automatización.
 
-- Folder: [ReaAssist/](ReaAssist/)
-- Website: [reaassist.app](https://reaassist.app)
-- Full docs: [ReaAssist/README.md](ReaAssist/README.md)
+Este fork convierte esa base en un **agente de producción musical** que:
 
-## Installation
+- Compone y escribe MIDI (batería, bajo, acordes, arpegios, melodías) respetando teoría musical.
+- Diseña sonidos desde los parámetros del sintetizador, no desde presets.
+- Edita audio vocal (silencios, respiraciones, clip gain).
+- Mezcla con flujo Top-Down y cadena de Master (Clipper + Limitador).
+- Audita el resultado con mediciones reales de audio y corrige en bucle.
 
-### Via ReaPack (recommended)
+## Qué añade este fork
 
-1. Install [ReaPack](https://reapack.com) if you do not already have it.
-2. In REAPER, open `Extensions > ReaPack > Import repositories...`
-3. Paste this URL and click OK:
+| Área | Archivo | Aporte |
+|---|---|---|
+| Lanzador aislado | `ReaAssist/ReaAssistant_Pro.lua` | Entrada propia, configuración separada (`reaassistant_pro`) y auto-actualizaciones de upstream desactivadas. |
+| Contexto real | `ReaAssist/App/Resources/ProContext.lua` | Estado del proyecto + detección de los plugins VST3/LV2/CLAP realmente instalados en Linux. |
+| Oídos | `ReaAssist/ProEars.lua` + `ReaAssist/audio_ears.py` | Render silencioso a `/dev/shm` y análisis en < 0.5 s: LUFS, True Peak, crest factor, fase, mono, 7 bandas y flags de diagnóstico. |
+| Producción | `ReaAssist/App/Resources/ProTools.lua` | Composición MIDI, buses, diseño de sintes, sidechain, cadena vocal, mezcla y mastering. |
+| Cerebro | `ReaAssist/App/Resources/System_Prompt_Custom.md` | Protocolo de decisión músico + ingeniero y método de Equilibrio Frecuencial. |
+| Samples | `ReaAssist/audio_samples.py` | Generación opcional de samples con Google Lyria (requiere `GEMINI_API_KEY`). |
+| Instalador | `ReaAssist/setup.sh` | Crea `.venv`, instala dependencias DSP y ejecuta una autoprueba. |
+| Visor local | `server.mjs` + `preview.html` | Servidor local para leer/descargar los archivos clave del proyecto. |
+
+## Requisitos
+
+- **REAPER 7.0+** en Linux (x86_64 o arm64).
+- **ReaImGui** (vía ReaPack, repositorio *ReaTeam Extensions*).
+- **Python 3.10+** con `python3-venv` y `libsndfile1`.
+- Una API key de un proveedor soportado (Anthropic, OpenAI, Google/Gemini, DeepSeek) o un endpoint local compatible con OpenAI.
+- Los plugins que quieras usar instalados en el sistema. El agente detecta los disponibles y elige entre ellos; consulta `ReaAssist/App/Resources/Plugin_Pack.md`.
+
+## Instalación
+
+1. Clona el repositorio dentro de la carpeta de scripts de REAPER, o copia la carpeta `ReaAssist/` completa a `Scripts/agente-ingeniero-de-sonido/`.
+2. Instala el entorno Python:
+
+   ```bash
+   cd ReaAssist
+   ./setup.sh
    ```
-   https://raw.githubusercontent.com/michaelbriggsaudio/mbriggs-reaper/main/index.xml
+
+   El script crea `.venv/`, instala `requirements.txt` y verifica `audio_ears.py` con un WAV de prueba.
+
+3. En REAPER: `Actions > Show action list > New action > Load ReaScript...` y selecciona
+   `ReaAssist/ReaAssistant_Pro.lua`.
+4. Al primer arranque, configura tu proveedor y modelo en *Settings*.
+5. (Opcional) Abre el visor local:
+
+   ```bash
+   npm start   # http://127.0.0.1:3000
    ```
-4. Open `Extensions > ReaPack > Browse packages...`, find the package you want, right-click and install.
 
-### Manual
+## Estructura
 
-Download the complete package folder you want into your REAPER scripts folder. Each package is self-contained; preserve all included files and subfolders in their original layout. Then load its main script through REAPER's Action List. See the package README for any specific dependencies or instructions.
+```
+ReaAssist/
+├── ReaAssistant_Pro.lua        # Lanzador de este fork
+├── setup.sh                    # Instalador del entorno Python
+├── requirements.txt
+├── audio_ears.py               # Análisis espectral / LUFS / fase
+├── audio_samples.py            # Google Lyria (opcional)
+├── App/                        # Motor ReaAssist (upstream)
+│   ├── ReaAssist.lua
+│   └── Resources/
+│       ├── ProContext.lua      # Contexto + plugins Linux
+│       ├── ProEars.lua         # Render + bucle de verificación
+│       ├── ProTools.lua        # Producción / mezcla / mastering
+│       └── System_Prompt_Custom.md
+└── Data/                       # Estado de usuario (ignorado por git)
+Helper-Engine/                  # Binarios del motor, de upstream
+server.mjs, preview.html        # Visor local
+```
 
-## Author
+## Cómo funciona el bucle de producción
 
-Michael Briggs is an award-winning audio engineer and producer based in Denton, Texas, available for production, mixing, recording, and mastering. He has worked with over 400 artists on more than 3,000 songs across just about every genre. Voted Best Producer and Best Audio Engineer in North Texas.
+1. **Contexto**: el agente recibe `PRO_CONTEXT_JSON` (BPM, pistas, FX, parámetros, plugins instalados).
+2. **Oídos**: al pulsar *Analizar Audio* (o al pedir verificación) se renderiza a `/dev/shm/reaper_analysis.wav` y `audio_ears.py` devuelve `AUDIO_EARS_JSON`.
+3. **Decisión**: el prompt aplica el doble criterio músico/ingeniero y genera un script Lua con `ProTools.*`.
+4. **Ejecución**: el script corre en el sandbox de ReaAssist.
+5. **Auditoría**: `ProTools.request_verification(...)` vuelve a medir y compara antes/después (máximo 3 ciclos).
 
-- [michaelbriggs.audio](https://michaelbriggs.audio) - production, mixing, recording
-- [michaelbriggsmastering.com](https://michaelbriggsmastering.com) - mastering services
+## Estado y limitaciones
 
-## License
+- Enfocado a **Linux**; `/dev/shm` y la detección de plugins usan rutas de Linux.
+- Depende de la versión de ReaAssist incluida en `App/`; al actualizar upstream hay que revisar los `Pro*.lua`.
+- La calidad depende de los plugins instalados y del modelo de IA configurado.
+- `Helper-Engine/` son binarios de upstream: no se modifican ni se re-versionan en este fork.
 
-Each package in this repository is licensed individually. See `ReaAssist/LICENSE.txt` for the applicable terms.
+## Créditos y licencia
+
+- **ReaAssist**: © 2026 Michael Briggs. Todos los derechos reservados.
+  El uso, la modificación local y la distribución se rigen por `ReaAssist/App/LICENSE.txt`.
+  La licencia **prohíbe redistribuir, reempaquetar o presentar el software (modificado o no) como propio**
+  sin permiso escrito. Mantén este fork con atribución visible y no lo presentes como un producto independiente.
+- Componentes de terceros (ReEQ, curl, OpenSSL, js_ReaScriptAPI, SWELL, SDK de REAPER, bundle de CAs):
+  ver los avisos incluidos en `ReaAssist/App/LICENSE.txt`.
+- Los binarios de `Helper-Engine/` pertenecen a la distribución original de ReaAssist.
+
+## Enlaces
+
+- Upstream: [michaelbriggsaudio/mbriggs-reaper](https://github.com/michaelbriggsaudio/mbriggs-reaper)
+- Web de ReaAssist: [reaassist.app](https://reaassist.app)
+- Autor original: [michaelbriggs.audio](https://michaelbriggs.audio)
+- Este fork: [ivanBuzunariz/agente-ingeniero-de-sonido](https://github.com/ivanBuzunariz/agente-ingeniero-de-sonido)

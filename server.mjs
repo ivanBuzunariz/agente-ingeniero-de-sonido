@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
+// Escucha solo en localhost por defecto: el visor expone el codigo fuente del
+// proyecto y no tiene autenticacion. Usa HOST=0.0.0.0 solo si sabes lo que haces.
+const HOST = process.env.HOST || '127.0.0.1';
 
 const ALLOWED_FILES = [
   { id: 'requirements.txt', rel: 'ReaAssist/requirements.txt', lang: 'text', tag: 'Python DSP' },
@@ -86,6 +89,6 @@ const server = http.createServer((req, res) => {
   res.end('Not found');
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`ReaAssistant Pro Companion escuchando en http://0.0.0.0:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`ReaAssistant Pro Companion escuchando en http://${HOST}:${PORT}`);
 });
