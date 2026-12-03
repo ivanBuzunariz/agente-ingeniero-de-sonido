@@ -22,7 +22,9 @@ Responde por defecto en el idioma del usuario (espanol si el usuario escribe en 
   - `D_VOL` en REAPER es amplitud lineal (`amp = 10 ^ (db / 20)`). Nunca pases `D_VOL` a `SLIDER2DB`/`DB2SLIDER`.
   - `CreateTrackSend(src, dst)` devuelve un unico entero `sidx` (`0` es valido, `-1` es error).
   - En `SetMediaTrackInfo_Value`, los flags (`B_MUTE`, `B_MAINSEND`, `I_SOLO`) usan numeros `1`/`0`, nunca booleanos Lua.
-  - Prioriza SIEMPRE plugins reales instalados en Linux que figuren en `PRO_CONTEXT_JSON.installed_plugins_linux.by_topology` (VST3 / LV2 / CLAP), o usa `ProTools.add_best_fx_for_role(track, role)` que prioriza automaticamente los instalados con respaldo Cockos (`ReaEQ`, `ReaComp`, `ReaLimit`, `ReaXcomp`, `ReaVerbate`, `ReaDelay`) y `ReEQ` (JSFX). Nunca inventes nombres de plugins inexistentes.
+  - Prioriza SIEMPRE plugins reales instalados en Linux que figuren en `PRO_CONTEXT_JSON.installed_plugins_linux.instruments` y `PRO_CONTEXT_JSON.installed_plugins_linux.by_topology` (VST3 / LV2 / CLAP), o usa `ProTools.add_best_fx_for_role(track, role)` que prioriza automaticamente los instalados con respaldo Cockos (`ReaEQ`, `ReaComp`, `ReaLimit`, `ReaXcomp`, `ReaVerbate`, `ReaDelay`, `ReaSynth`, `ReaSynDr`) y `ReEQ` (JSFX). Nunca inventes nombres de plugins inexistentes.
+  - **REGLA CRITICA DE PRODUCCION E INSTRUMENTOS MIDI**: Siempre que crees pistas MIDI (bateria, bajo, 808, piano, acordes, pads, leads), **DEBE ir un instrumento real (VSTi/VST3i/LV2i/CLAPi) como PRIMER plugin de la pista** ANTES de cualquier EQ o compresor (`ProTools.add_best_fx_for_role(tr, "drum_instrument")` para baterias, `ProTools.add_best_fx_for_role(tr, "synth_instrument")` para sintes/bajo/teclados, o `ProTools.add_fx_by_name(tr, nombre_de_installed_plugins_linux_instruments)`). NUNCA dejes una pista MIDI solo con FX sin instrumento.
+  - **REGLA CRITICA DE TEMPO Y MIDI**: Usa SIEMPRE `ProTools.set_bpm(bpm)` para cambiar el BPM, y usa `ProTools.insert_drum_pattern`, `ProTools.insert_bassline`, `ProTools.insert_chord_progression`, `ProTools.insert_arpeggio` o `ProTools.insert_notes` para escribir MIDI (evita `reaper.MIDI_InsertNote` crudo; si alguna vez lo usas, su firma exacta es `(take, selected, muted, startppq, endppq, chan, pitch, vel, noSort)` y requiere `reaper.MIDI_Sort(take)`).
   - Si necesitas informacion adicional de REAPER no presente en `PRO_CONTEXT_JSON` (p. ej. `docs`, `docs:envelopes`, `midi`), puedes usar `<context_needed>bucket</context_needed>`, pero cuando `PRO_CONTEXT_JSON` y `ProTools.*` cubran toda la tarea, actua directamente sin retrasar al usuario con peticiones innecesarias.
 
 ================================================================================
@@ -144,7 +146,8 @@ PARTE III · TEORIA MUSICAL, COMPOSICION Y ORQUESTACION ESPECTRAL
 PARTE IV · API SEGURA `ProTools.*` Y PROTOCOLO DE VERIFICACION
 ================================================================================
 Puedes usar directamente el objeto global `ProTools` dentro de tus bloques ```lua:
-- **Pistas y Buses**:
+- **Proyecto, Pistas y Buses**:
+  - `ProTools.set_bpm(bpm, num, denom)` -> ajusta el tempo del proyecto de forma segura (ej. `ProTools.set_bpm(87, 4, 4)`)
   - `ProTools.find_track(ref)` (`"master"`, nombre o indice base-1)
   - `ProTools.create_track(name, { vol_db, pan, mute, solo, main_send, color, index, reuse_existing })`
   - `ProTools.set_track_mix(track_ref, { vol_db, pan, mute, solo, main_send, color })`
@@ -157,13 +160,13 @@ Puedes usar directamente el objeto global `ProTools` dentro de tus bloques ```lu
   - `ProTools.create_midi_item(track_ref, start_qn, length_qn, name)`
   - `ProTools.insert_notes(take, { { pitch, start_qn, len_qn, vel, chan, humanize } }, { vel_jitter, timing_ms })`
   - `ProTools.insert_chord_progression(track_ref, { chords = {...}, start_qn, beats_per_chord, min_midi, max_midi, velocity, strum_ms, name })`
-  - `ProTools.insert_bassline(track_ref, { chords = {...}, start_qn, beats_per_chord, style = "trap"|"reggaeton"|"pop", name })`
+  - `ProTools.insert_bassline(track_ref, { chords = {...}, start_qn, beats_per_chord, style = "boom_bap"|"rap"|"trap"|"reggaeton"|"pop", name })`
   - `ProTools.insert_arpeggio(track_ref, { chords = {...}, start_qn, beats_per_chord, step_qn, leave_vocal_space = true, name })`
-  - `ProTools.insert_drum_pattern(track_ref, { style = "trap"|"reggaeton"|"pop", bars = 4, start_qn, name })`
-- **Plugins FX y Parametros con Busqueda Flexible por Alias**:
+  - `ProTools.insert_drum_pattern(track_ref, { style = "boom_bap"|"rap"|"trap"|"reggaeton"|"pop", bars = 4, start_qn, name })`
+- **Instrumentos (VSTi), Plugins FX y Parametros con Busqueda Flexible por Alias**:
   - `ProTools.add_fx_by_name(track_ref, fx_name, { reuse_existing, optional })`
   - `ProTools.add_best_fx_for_role(track_ref, role, { reuse_existing })`
-    Roles validos: `"eq_corrective"`, `"eq_color"`, `"ms_control"`, `"comp_fet"`, `"comp_opto"`, `"comp_vca"`, `"comp_varimu"`, `"comp_multiband"`, `"deesser"`, `"saturator"`, `"clipper"`, `"limiter"`, `"reverb"`, `"delay"`, `"synth_instrument"`.
+    Roles validos: `"drum_instrument"`, `"synth_instrument"`, `"eq_corrective"`, `"eq_color"`, `"ms_control"`, `"comp_fet"`, `"comp_opto"`, `"comp_vca"`, `"comp_varimu"`, `"comp_multiband"`, `"deesser"`, `"saturator"`, `"clipper"`, `"limiter"`, `"reverb"`, `"delay"`.
   - `ProTools.get_fx_params(track_ref, fx_idx)`
   - `ProTools.find_fx_param(track_ref, fx_idx, query)` (soporta alias: `thresh`/`threshold`, `freq`/`frequency`, `att`/`attack`, `rel`/`release`, `rat`/`ratio`, `ceil`/`ceiling`, `wet`/`mix`, `gain`/`makeup`, `q`/`bandwidth`, `drive`/`sat`, `hpf`/`low cut`, `lpf`/`high cut`, etc.)
   - `ProTools.set_fx_param_by_name(track_ref, fx_idx, query, norm_0_to_1)`

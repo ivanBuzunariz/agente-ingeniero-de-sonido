@@ -1,0 +1,9 @@
+# Python virtual environment and caches
+ReaAssist/.venv/
+__pycache__/
+*.pyc
+
+# ReaAssist runtime data, credentials, and recovery snapshots
+ReaAssist/Recovery/
+ReaAssist/Data/*
+!ReaAssist/Data/disable_update_checks.flag

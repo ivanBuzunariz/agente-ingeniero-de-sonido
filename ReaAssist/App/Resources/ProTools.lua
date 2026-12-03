@@ -47,6 +47,17 @@ function ProTools.find_track(ref)
   return resolve_track(ref)
 end
 
+function ProTools.set_bpm(bpm, num, denom)
+  bpm = tonumber(bpm) or 120.0
+  if bpm < 20 then bpm = 20 elseif bpm > 300 then bpm = 300 end
+  reaper.SetCurrentBPM(0, bpm, true)
+  if num and denom then
+    reaper.SetTempoTimeSigMarker(0, -1, 0, -1, -1, bpm, math.floor(num), math.floor(denom), false)
+  end
+  reaper.UpdateTimeline()
+  return bpm
+end
+
 -- -----------------------------------------------------------------------------
 -- 1. PISTAS, BUSES DE GRUPO, CARPETAS Y COLORES
 -- -----------------------------------------------------------------------------
@@ -416,6 +427,15 @@ function ProTools.insert_bassline(track_ref, opts)
           notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn + h[1], len_qn = h[2], vel = h[3] }
         end
       end
+    elseif style == "boom_bap" or style == "boombap" or style == "rap" or style == "hiphop" or style == "hip_hop" then
+      -- Boom Bap clasico: fundamental profunda sincronizada con el kick + paso cromatico/5a
+      notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn, len_qn = 1.4, vel = 114 }
+      if beats_per >= 4 then
+        notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn + 1.5, len_qn = 0.75, vel = 96 }
+        notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn + 2.5, len_qn = 0.9, vel = 110 }
+        local pass_pitch = (pitch + 7 <= 47) and (pitch + 7) or (pitch - 5)
+        notes[#notes + 1] = { pitch = pass_pitch, start_qn = bar_qn + 3.5, len_qn = 0.45, vel = 92 }
+      end
     elseif style == "trap" or style == "808" then
       -- 808 sostenido con acento en 1 y sincopa en 2.5
       notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn, len_qn = 2.4, vel = 118 }
@@ -497,6 +517,25 @@ function ProTools.insert_drum_pattern(track_ref, opts)
       end
       for s = 0, 7 do
         notes[#notes + 1] = { pitch = CHH, start_qn = b0 + s * 0.5, len_qn = 0.15, vel = (s % 2 == 0) and 88 or 58 }
+      end
+    elseif style == "boom_bap" or style == "boombap" or style == "rap" or style == "hiphop" or style == "hip_hop" then
+      -- Boom Bap clasico (80-95 BPM): Kick sincopado, Snare firme en 2 y 4, ghost notes, HH con swing
+      local kick_hits = (bar % 2 == 0) and { 0.0, 1.75, 2.5 } or { 0.0, 2.25, 2.5, 3.75 }
+      for _, k_pos in ipairs(kick_hits) do
+        notes[#notes + 1] = { pitch = KICK, start_qn = b0 + k_pos, len_qn = 0.25, vel = (k_pos == 0.0 or k_pos == 2.5) and 122 or 106, humanize = false }
+      end
+      notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + 1.0, len_qn = 0.25, vel = 122 }
+      notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + 3.0, len_qn = 0.25, vel = 124 }
+      -- Ghost notes de caja con groove
+      notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + 1.75, len_qn = 0.15, vel = 54 }
+      notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + 3.5,  len_qn = 0.15, vel = 50 }
+      -- Hi-hats a corcheas con ligero swing en las contratiempos
+      for s = 0, 7 do
+        local swing = (s % 2 == 1) and 0.04 or 0.0
+        notes[#notes + 1] = { pitch = CHH, start_qn = b0 + s * 0.5 + swing, len_qn = 0.18, vel = (s % 2 == 0) and 100 or 64 }
+      end
+      if bar % 2 == 1 then
+        notes[#notes + 1] = { pitch = OHH, start_qn = b0 + 3.5 + 0.04, len_qn = 0.35, vel = 82 }
       end
     elseif style == "trap" then
       -- Trap moderno: Kick sincopado, Snare/Clap en tiempo 3 (half-time), HH 16os + rolls de tresillos

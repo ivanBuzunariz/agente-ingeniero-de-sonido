@@ -173,7 +173,7 @@ local TOPOLOGY_RULES = {
     fallback = { "VST: ReaComp (Cockos)" },
   },
   comp_vca = {
-    patterns = { "busterse", "ssl", "g%-bus", "api 2500", "2500", "vca", "glue", "bus comp", "lsp comp", "dragonfly", "reacomp" },
+    patterns = { "busterse", "ssl", "g%-bus", "api 2500", "2500", "vca", "glue", "bus comp", "lsp comp", "compressor", "reacomp" },
     fallback = { "VST: ReaComp (Cockos)" },
   },
   comp_varimu = {
@@ -208,9 +208,15 @@ local TOPOLOGY_RULES = {
     patterns = { "valhalla.*delay", "timeless", "echoboy", "h%-delay", "replika", "supermassive", "tal%-dub", "delay", "echo", "readelay" },
     fallback = { "VST: ReaDelay (Cockos)" },
   },
+  drum_instrument = {
+    only_instruments = true,
+    patterns = { "sitala", "drumgizmo", "mt%-power", "ssd", "addictive drum", "superior drum", "ezdrummer", "reasyndr", "multi%-sampler", "reasamplomatic", "sampler" },
+    fallback = { "VSTi: ReaSynDr (Cockos) (4 out)", "VSTi: ReaSamplOmatic5000 (Cockos)" },
+  },
   synth_instrument = {
-    patterns = { "vital", "surge", "serum", "diva", "helm", "dexed", "odin", "zebralette", "synth1", "sforzando", "sfizz", "decent sampler", "decent", "drumgizmo", "mt%-power", "reasamplomatic", "reasynth" },
-    fallback = { "VSTi: ReaSynth (Cockos)", "VSTi: ReaSamplOmatic5000 (Cockos)" },
+    only_instruments = true,
+    patterns = { "surge", "vital", "ob%-xd", "dexed", "decent", "serum", "diva", "helm", "odin", "zebralette", "synth1", "sforzando", "sfizz", "reasynth" },
+    fallback = { "VSTi: ReaSynth (Cockos)" },
   },
 }
 
@@ -384,22 +390,25 @@ local function classify_plugins_by_topology(all_plugins)
   for role, rule in pairs(TOPOLOGY_RULES) do
     local matches = {}
     for _, plug in ipairs(all_plugins) do
-      local lname = (plug.name or ""):lower()
-      local best_rank = nil
-      for idx, pat in ipairs(rule.patterns) do
-        if lname:find(pat) then
-          best_rank = idx
-          break
+      local is_inst = plug.is_instrument == true
+      if (rule.only_instruments and is_inst) or (not rule.only_instruments and not is_inst) then
+        local lname = (plug.name or ""):lower()
+        local best_rank = nil
+        for idx, pat in ipairs(rule.patterns) do
+          if lname:find(pat) then
+            best_rank = idx
+            break
+          end
         end
-      end
-      if best_rank then
-        matches[#matches + 1] = {
-          add_name = plug.add_name,
-          name = plug.name,
-          format = plug.format,
-          pattern_rank = best_rank,
-          fmt_rank = format_priority(plug.format),
-        }
+        if best_rank then
+          matches[#matches + 1] = {
+            add_name = plug.add_name,
+            name = plug.name,
+            format = plug.format,
+            pattern_rank = best_rank,
+            fmt_rank = format_priority(plug.format),
+          }
+        end
       end
     end
     table.sort(matches, function(a, b)
@@ -473,14 +482,21 @@ function ProContext.scan_linux_plugins(force)
   parse_clap_ini(clap_ini, clap, seen)
 
   local all = {}
+  local instruments = {}
   for _, list in ipairs({ clap, vst3, lv2, vst }) do
-    for _, item in ipairs(list) do all[#all + 1] = item end
+    for _, item in ipairs(list) do
+      all[#all + 1] = item
+      if item.is_instrument then
+        instruments[#instruments + 1] = item.add_name
+      end
+    end
   end
 
   local by_topo = classify_plugins_by_topology(all)
   ProContext._plugin_cache = {
     signature = sig,
     all = all,
+    instruments = instruments,
     by_format = { vst3 = vst3, vst = vst, lv2 = lv2, clap = clap },
     by_topology = by_topo,
     counts = {
@@ -488,6 +504,7 @@ function ProContext.scan_linux_plugins(force)
       vst = #vst,
       lv2 = #lv2,
       clap = #clap,
+      instruments = #instruments,
       total = #all,
     },
     scanned_at = os.time(),
@@ -677,6 +694,7 @@ function ProContext.collect_project_state(proj)
     tracks = tracks,
     installed_plugins_linux = {
       counts = plugin_cache.counts,
+      instruments = plugin_cache.instruments,
       by_topology = plugin_cache.by_topology,
     },
   }
