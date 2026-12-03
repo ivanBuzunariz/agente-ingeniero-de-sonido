@@ -1254,55 +1254,26 @@ function ProTools.create_section_regions(sections, beats_per_bar)
   return created
 end
 
--- Busca y carga un preset del plugin por palabra clave (ej. "bass", "piano", "pad", "rhodes") o indice
-function ProTools.select_preset(track_ref, fx_idx, query_or_index)
+-- Carga un preset por nombre exacto o indice numerico SIN iterar presets
+-- (iterar TrackFX_SetPresetByIndex en bucle bloquea el hilo principal de REAPER en VST3 pesados)
+function ProTools.select_preset(track_ref, fx_idx, name_or_index)
   local tr = resolve_track(track_ref)
   if not tr or not fx_idx or fx_idx < 0 then return false, "" end
-  if type(query_or_index) == "number" then
-    local ok = reaper.TrackFX_SetPresetByIndex(tr, fx_idx, math.floor(query_or_index))
+  if type(name_or_index) == "number" then
+    local ok = reaper.TrackFX_SetPresetByIndex(tr, fx_idx, math.floor(name_or_index))
     local _, pname = reaper.TrackFX_GetPreset(tr, fx_idx, "")
     return ok == true, pname or ""
   end
-  local q = tostring(query_or_index or ""):lower():match("^%s*(.-)%s*$")
+  local q = tostring(name_or_index or ""):match("^%s*(.-)%s*$")
   if q == "" then return false, "" end
-
-  -- Intento directo por nombre exacto primero
-  if reaper.TrackFX_SetPreset(tr, fx_idx, tostring(query_or_index)) then
+  if reaper.TrackFX_SetPreset(tr, fx_idx, q) then
     local _, pname = reaper.TrackFX_GetPreset(tr, fx_idx, "")
-    return true, pname or tostring(query_or_index)
-  end
-
-  local orig_idx, num_presets = reaper.TrackFX_GetPresetIndex(tr, fx_idx)
-  num_presets = tonumber(num_presets) or 0
-  if num_presets <= 0 then return false, "" end
-
-  -- Dividir consulta en palabras clave (ej. "ep|rhodes|keys|piano")
-  local keywords = {}
-  for kw in q:gmatch("[^|,;/]+") do
-    local k = kw:match("^%s*(.-)%s*$")
-    if k ~= "" then keywords[#keywords + 1] = k end
-  end
-
-  local limit = math.min(num_presets, 160)
-  for i = 0, limit - 1 do
-    reaper.TrackFX_SetPresetByIndex(tr, fx_idx, i)
-    local _, pname = reaper.TrackFX_GetPreset(tr, fx_idx, "")
-    local lp = tostring(pname or ""):lower()
-    for _, kw in ipairs(keywords) do
-      if lp:find(kw, 1, true) then
-        return true, pname or ""
-      end
-    end
-  end
-
-  -- Restaurar preset original si no hubo coincidencia
-  if orig_idx and orig_idx >= 0 then
-    reaper.TrackFX_SetPresetByIndex(tr, fx_idx, orig_idx)
+    return true, pname or q
   end
   return false, ""
 end
 
--- Moldea parametros de sintetizador (filtro, envolvente, calidez) para evitar sonidos Init crudos
+-- Moldea parametros de sintetizador (filtro, envolvente, calidez) en <5 ms sin bloquear REAPER
 -- role: "bass" | "sub" | "keys" | "piano" | "pad" | "lead" | "pluck"
 function ProTools.shape_synth_sound(track_ref, fx_idx, role)
   local tr = resolve_track(track_ref)
@@ -1311,7 +1282,6 @@ function ProTools.shape_synth_sound(track_ref, fx_idx, role)
   local setp = function(q, v) ProTools.set_fx_param_by_name(tr, fx_idx, q, v) end
 
   if r == "bass" or r == "sub" or r == "808" then
-    ProTools.select_preset(tr, fx_idx, "sub|808|bass|moog|low")
     setp("cutoff", 0.28)
     setp("resonance", 0.15)
     setp("attack", 0.02)
@@ -1320,7 +1290,6 @@ function ProTools.shape_synth_sound(track_ref, fx_idx, role)
     setp("release", 0.22)
     setp("drive", 0.25)
   elseif r == "pad" or r == "atmos" or r == "atmosphere" then
-    ProTools.select_preset(tr, fx_idx, "pad|warm|string|atmos|sweep|dark")
     setp("cutoff", 0.38)
     setp("resonance", 0.12)
     setp("attack", 0.48)
@@ -1328,7 +1297,6 @@ function ProTools.shape_synth_sound(track_ref, fx_idx, role)
     setp("sustain", 0.80)
     setp("release", 0.62)
   elseif r == "pluck" or r == "arp" then
-    ProTools.select_preset(tr, fx_idx, "pluck|bell|mallet|kalimba|harp|arp")
     setp("cutoff", 0.52)
     setp("resonance", 0.18)
     setp("attack", 0.01)
@@ -1336,7 +1304,6 @@ function ProTools.shape_synth_sound(track_ref, fx_idx, role)
     setp("sustain", 0.15)
     setp("release", 0.28)
   elseif r == "lead" or r == "melody" then
-    ProTools.select_preset(tr, fx_idx, "lead|flute|brass|horn|synth|solo|bell")
     setp("cutoff", 0.62)
     setp("resonance", 0.20)
     setp("attack", 0.04)
@@ -1345,7 +1312,6 @@ function ProTools.shape_synth_sound(track_ref, fx_idx, role)
     setp("release", 0.30)
   else
     -- "keys" / "piano" / "rhodes" / "ep"
-    ProTools.select_preset(tr, fx_idx, "rhodes|e.piano|epiano|piano|keys|wurli|organ|clav")
     setp("cutoff", 0.48)
     setp("resonance", 0.10)
     setp("attack", 0.02)
