@@ -1836,6 +1836,89 @@ function ProTools.generate_sample(track_ref, opts)
   return { ok = true, path = out_path, item = item, length_sec = src_len }
 end
 
+-- Selecciona un rango de tiempo (por defecto el Estribillo) para que ProEars renderice y audite la seccion principal
+function ProTools.select_chorus_time_range(start_bar, bars, beats_per_bar)
+  beats_per_bar = tonumber(beats_per_bar) or 4
+  start_bar = math.max(1, math.floor(tonumber(start_bar) or 1))
+  bars = math.max(2, math.floor(tonumber(bars) or 8))
+  local t0 = reaper.TimeMap2_QNToTime(0, (start_bar - 1) * beats_per_bar)
+  local t1 = reaper.TimeMap2_QNToTime(0, (start_bar - 1 + bars) * beats_per_bar)
+  reaper.GetSet_LoopTimeRange2(0, true, false, t0, t1, false)
+  reaper.UpdateTimeline()
+  return t0, t1
+end
+
+-- Prepara la mezcla de la instrumental lista para grabar voz encima:
+-- - Bus Reverb filtrado (Dragonfly 100% wet) + envios desde melodias/teclas/pads
+-- - Cadena Master (Clipper + Limitador) calibrada con margen limpio para grabar
+-- - Balance de panorama (Drums/Bajo en mono centro; teclas/pads/arpegios abiertos L/R)
+-- - Pista 'Voz Principal (REC)' lista para armar y grabar
+function ProTools.mix_instrumental_for_vocals(opts)
+  opts = opts or {}
+  -- 1. Cadena Master Top-Down
+  local master = reaper.GetMasterTrack(0)
+  if master then
+    ProTools.add_best_fx_for_role(master, "clipper", { reuse_existing = true })
+    ProTools.add_best_fx_for_role(master, "limiter", { reuse_existing = true })
+  end
+
+  -- 2. Bus de Reverb compartido (100% wet, filtrado)
+  local rev_bus = ProTools.create_track(opts.reverb_bus_name or "FX - Bus Reverb", {
+    reuse_existing = true,
+    color = "#8B5CF6",
+    vol_db = tonumber(opts.reverb_return_db) or -8.0,
+  })
+  local rev_idx = ProTools.add_best_fx_for_role(rev_bus, "reverb", { reuse_existing = true })
+  ProTools.set_fx_param_by_name(rev_bus, rev_idx, "dry", 0.0)
+  ProTools.set_fx_param_by_name(rev_bus, rev_idx, "wet", 1.0)
+  ProTools.set_fx_param_by_name(rev_bus, rev_idx, "mix", 1.0)
+  ProTools.add_best_fx_for_role(rev_bus, "eq_corrective", { reuse_existing = true })
+
+  -- 3. Panorama inteligente + envios a reverb segun nombre de pista
+  local count = reaper.CountTracks(0)
+  local sends_created = 0
+  for i = 0, count - 1 do
+    local tr = reaper.GetTrack(0, i)
+    if tr and tr ~= rev_bus then
+      local _, name = reaper.GetTrackName(tr)
+      local low = tostring(name or ""):lower()
+      if low:find("bater") or low:find("drum") or low:find("kick") or low:find("bajo") or low:find("bass") or low:find("808") or low:find("sub") then
+        -- Centro estricto (mono) para pegada y fase limpia
+        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", 0.0)
+      elseif low:find("piano") or low:find("rhodes") or low:find("acorde") or low:find("key") then
+        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", -0.22)
+        ProTools.create_send(tr, rev_bus, { vol_db = -14.0 })
+        sends_created = sends_created + 1
+      elseif low:find("pad") or low:find("atmos") then
+        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", 0.24)
+        ProTools.create_send(tr, rev_bus, { vol_db = -10.0 })
+        sends_created = sends_created + 1
+      elseif low:find("melod") or low:find("lead") then
+        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", 0.14)
+        ProTools.create_send(tr, rev_bus, { vol_db = -12.0 })
+        sends_created = sends_created + 1
+      elseif low:find("arp") or low:find("pluck") or low:find("perc") then
+        reaper.SetMediaTrackInfo_Value(tr, "D_PAN", -0.30)
+        ProTools.create_send(tr, rev_bus, { vol_db = -16.0 })
+        sends_created = sends_created + 1
+      end
+    end
+  end
+
+  -- 4. Pista 'Voz Principal (REC)' lista para grabar directamente encima
+  local vocal_tr = nil
+  if opts.create_vocal_track ~= false then
+    vocal_tr = ProTools.create_track(opts.vocal_track_name or "Voz Principal (REC)", {
+      reuse_existing = true,
+      color = "#EF4444",
+      vol_db = 0.0,
+      pan = 0.0,
+    })
+  end
+
+  return { reverb_bus = rev_bus, sends_created = sends_created, vocal_track = vocal_tr }
+end
+
 -- -----------------------------------------------------------------------------
 -- 6. DISPARO DEL BUCLE DE VERIFICACION ESPECTRAL DESDE EL SCRIPT DE GEMINI
 -- -----------------------------------------------------------------------------
