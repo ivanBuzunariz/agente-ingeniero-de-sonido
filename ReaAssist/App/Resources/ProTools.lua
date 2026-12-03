@@ -1,0 +1,1196 @@
+-- =============================================================================
+-- Resources/ProTools.lua
+-- Caja de Herramientas Segura de Produccion, Composicion MIDI, Edicion Vocal,
+-- Mezcla Top-Down y Mastering expuesta a los scripts Lua generados por Gemini.
+-- =============================================================================
+
+ProTools = ProTools or {}
+
+-- -----------------------------------------------------------------------------
+-- Utilidades internas (dB, colores, busqueda de pistas, conversion MIDI)
+-- -----------------------------------------------------------------------------
+local function db_to_lin(db)
+  return 10 ^ ((tonumber(db) or 0) / 20.0)
+end
+
+local function lin_to_db(lin)
+  if not lin or lin <= 1e-7 then return -120.0 end
+  return 20.0 * math.log(lin, 10)
+end
+
+local function resolve_track(track_or_ref)
+  if type(track_or_ref) == "userdata" then return track_or_ref end
+  if type(track_or_ref) == "string" then
+    local low = track_or_ref:lower():match("^%s*(.-)%s*$")
+    if low == "master" or low == "mix bus" or low == "mixbus" then
+      return reaper.GetMasterTrack(0)
+    end
+    local count = reaper.CountTracks(0)
+    for i = 0, count - 1 do
+      local tr = reaper.GetTrack(0, i)
+      local _, name = reaper.GetTrackName(tr)
+      if name:lower() == low then return tr end
+    end
+    for i = 0, count - 1 do
+      local tr = reaper.GetTrack(0, i)
+      local _, name = reaper.GetTrackName(tr)
+      if name:lower():find(low, 1, true) then return tr end
+    end
+  elseif type(track_or_ref) == "number" then
+    if track_or_ref == 0 then return reaper.GetMasterTrack(0) end
+    return reaper.GetTrack(0, math.floor(track_or_ref) - 1)
+  end
+  return nil
+end
+
+function ProTools.find_track(ref)
+  return resolve_track(ref)
+end
+
+-- -----------------------------------------------------------------------------
+-- 1. PISTAS, BUSES DE GRUPO, CARPETAS Y COLORES
+-- -----------------------------------------------------------------------------
+function ProTools.set_track_color(track_ref, r, g, b)
+  local tr = resolve_track(track_ref)
+  if not tr then return false end
+  if type(r) == "string" then
+    local hex = r:gsub("^#", "")
+    if #hex == 6 then
+      r = tonumber(hex:sub(1, 2), 16) or 128
+      g = tonumber(hex:sub(3, 4), 16) or 128
+      b = tonumber(hex:sub(5, 6), 16) or 128
+    end
+  end
+  local native = reaper.ColorToNative(
+    math.max(0, math.min(255, math.floor(tonumber(r) or 128))),
+    math.max(0, math.min(255, math.floor(tonumber(g) or 128))),
+    math.max(0, math.min(255, math.floor(tonumber(b) or 128)))
+  )
+  reaper.SetMediaTrackInfo_Value(tr, "I_CUSTOMCOLOR", native | 0x1000000)
+  return true
+end
+
+function ProTools.set_track_mix(track_ref, opts)
+  local tr = resolve_track(track_ref)
+  if not tr then return false, "Pista no encontrada" end
+  opts = opts or {}
+  if opts.vol_db ~= nil then
+    reaper.SetMediaTrackInfo_Value(tr, "D_VOL", db_to_lin(opts.vol_db))
+  end
+  if opts.pan ~= nil then
+    local p = math.max(-1.0, math.min(1.0, tonumber(opts.pan) or 0))
+    reaper.SetMediaTrackInfo_Value(tr, "D_PAN", p)
+  end
+  if opts.mute ~= nil then
+    reaper.SetMediaTrackInfo_Value(tr, "B_MUTE", opts.mute and 1 or 0)
+  end
+  if opts.solo ~= nil then
+    reaper.SetMediaTrackInfo_Value(tr, "I_SOLO", opts.solo and 1 or 0)
+  end
+  if opts.main_send ~= nil then
+    reaper.SetMediaTrackInfo_Value(tr, "B_MAINSEND", opts.main_send and 1 or 0)
+  end
+  if opts.color then
+    if type(opts.color) == "table" then
+      ProTools.set_track_color(tr, opts.color[1], opts.color[2], opts.color[3])
+    else
+      ProTools.set_track_color(tr, opts.color)
+    end
+  end
+  return true
+end
+
+function ProTools.create_track(name, opts)
+  opts = opts or {}
+  if opts.reuse_existing then
+    local existing = resolve_track(name)
+    if existing and existing ~= reaper.GetMasterTrack(0) then
+      ProTools.set_track_mix(existing, opts)
+      return existing
+    end
+  end
+  local idx = opts.index and math.max(0, math.floor(opts.index) - 1) or reaper.CountTracks(0)
+  reaper.InsertTrackAtIndex(idx, true)
+  local tr = reaper.GetTrack(0, idx)
+  if not tr then error("No se pudo crear la pista: " .. tostring(name), 0) end
+  reaper.GetSetMediaTrackInfo_String(tr, "P_NAME", tostring(name or "Track"), true)
+  ProTools.set_track_mix(tr, opts)
+  return tr
+end
+
+-- Crea una carpeta/bus padre y agrupa pistas consecutivas debajo
+function ProTools.create_folder_bus(bus_name, child_specs, opts)
+  opts = opts or {}
+  local bus_idx = reaper.CountTracks(0)
+  local bus_tr = ProTools.create_track(bus_name, {
+    index = bus_idx + 1,
+    color = opts.color,
+    vol_db = opts.vol_db or 0,
+  })
+  local children = {}
+  child_specs = child_specs or {}
+  for i, spec in ipairs(child_specs) do
+    local c_name = type(spec) == "table" and spec.name or tostring(spec)
+    local c_opts = type(spec) == "table" and spec or {}
+    if not c_opts.color and opts.color then c_opts.color = opts.color end
+    local c_tr = ProTools.create_track(c_name, c_opts)
+    children[#children + 1] = c_tr
+  end
+  if #children > 0 then
+    reaper.SetMediaTrackInfo_Value(bus_tr, "I_FOLDERDEPTH", 1)
+    reaper.SetMediaTrackInfo_Value(children[#children], "I_FOLDERDEPTH", -1)
+  end
+  return bus_tr, children
+end
+
+-- Crea los 4 Buses de Grupo jerarquicos del Manual Integral (Parte II, Cap. 4)
+function ProTools.setup_session_buses()
+  local specs = {
+    { key = "drums",    name = "Bus Bateria",  color = "#E05A47" },
+    { key = "bass",     name = "Bus Bajo",     color = "#8B5CF6" },
+    { key = "melodies", name = "Bus Melodias", color = "#3B82F6" },
+    { key = "vocals",   name = "Bus Voces",    color = "#10B981" },
+  }
+  local buses = {}
+  for _, s in ipairs(specs) do
+    buses[s.key] = ProTools.create_track(s.name, {
+      reuse_existing = true,
+      color = s.color,
+      vol_db = 0,
+    })
+  end
+  return buses
+end
+
+-- -----------------------------------------------------------------------------
+-- 2. TEORIA MUSICAL, VOICE LEADING Y COMPOSICION MIDI HUMANIZADA
+-- -----------------------------------------------------------------------------
+local NOTE_OFFSETS = {
+  C = 0, ["C#"] = 1, Db = 1, D = 2, ["D#"] = 3, Eb = 3,
+  E = 4, F = 5, ["F#"] = 6, Gb = 6, G = 7, ["G#"] = 8, Ab = 8,
+  A = 9, ["A#"] = 10, Bb = 10, B = 11,
+}
+
+local SCALE_INTERVALS = {
+  major          = { 0, 2, 4, 5, 7, 9, 11 },
+  ionian         = { 0, 2, 4, 5, 7, 9, 11 },
+  minor          = { 0, 2, 3, 5, 7, 8, 10 },
+  aeolian        = { 0, 2, 3, 5, 7, 8, 10 },
+  harmonic_minor = { 0, 2, 3, 5, 7, 8, 11 },
+  melodic_minor  = { 0, 2, 3, 5, 7, 9, 11 },
+  dorian         = { 0, 2, 3, 5, 7, 9, 10 },
+  phrygian       = { 0, 1, 3, 5, 7, 8, 10 },
+  lydian         = { 0, 2, 4, 6, 7, 9, 11 },
+  mixolydian     = { 0, 2, 4, 5, 7, 9, 10 },
+}
+
+local CHORD_FORMULAS = {
+  maj   = { 0, 4, 7 },
+  [""]  = { 0, 4, 7 },
+  m     = { 0, 3, 7 },
+  min   = { 0, 3, 7 },
+  dim   = { 0, 3, 6 },
+  aug   = { 0, 4, 8 },
+  sus2  = { 0, 2, 7 },
+  sus4  = { 0, 5, 7 },
+  ["5"] = { 0, 7 },
+  ["7"] = { 0, 4, 7, 10 },
+  maj7  = { 0, 4, 7, 11 },
+  m7    = { 0, 3, 7, 10 },
+  m7b5  = { 0, 3, 6, 10 },
+  dim7  = { 0, 3, 6, 9 },
+  ["9"] = { 0, 4, 7, 10, 14 },
+  maj9  = { 0, 4, 7, 11, 14 },
+  m9    = { 0, 3, 7, 10, 14 },
+  m11   = { 0, 3, 7, 10, 14, 17 },
+  add9  = { 0, 4, 7, 14 },
+  madd9 = { 0, 3, 7, 14 },
+}
+
+function ProTools.note_to_midi(note_str)
+  if type(note_str) == "number" then return math.floor(note_str) end
+  local s = tostring(note_str or ""):match("^%s*(.-)%s*$")
+  local letter, acc, oct = s:match("^([A-Ga-g])([#b]?)(%-?%d+)$")
+  if not letter then return 60 end
+  local key = letter:upper() .. (acc or "")
+  local pc = NOTE_OFFSETS[key]
+  if not pc then return 60 end
+  local octave = tonumber(oct) or 4
+  -- Convencion cientifica REAPER: C4 = 60 => (octave + 1) * 12 + pc
+  return math.max(0, math.min(127, (octave + 1) * 12 + pc))
+end
+
+function ProTools.get_scale_notes(root_name, mode, octave)
+  local root_pc = NOTE_OFFSETS[tostring(root_name or "C"):gsub("^%l", string.upper)] or 0
+  local intervals = SCALE_INTERVALS[tostring(mode or "minor"):lower()] or SCALE_INTERVALS.minor
+  local base = ((tonumber(octave) or 4) + 1) * 12 + root_pc
+  local out = {}
+  for i, iv in ipairs(intervals) do
+    out[i] = base + iv
+  end
+  return out
+end
+
+-- Parsea simbolo de acorde (ej. "Fm9", "Dbmaj7", "C7", "Gsus4") -> pitch classes
+function ProTools.parse_chord_symbol(symbol)
+  local s = tostring(symbol or "C"):match("^%s*(.-)%s*$")
+  local letter, acc, qual = s:match("^([A-Ga-g])([#b]?)(.*)$")
+  if not letter then return 0, { 0, 4, 7 } end
+  local root_key = letter:upper() .. (acc or "")
+  local root_pc = NOTE_OFFSETS[root_key] or 0
+  qual = (qual or ""):gsub("%s+", "")
+  local formula = CHORD_FORMULAS[qual] or CHORD_FORMULAS[qual:lower()] or CHORD_FORMULAS[""]
+  local pcs = {}
+  for i, iv in ipairs(formula) do
+    pcs[i] = (root_pc + iv) % 12
+  end
+  return root_pc, pcs, formula
+end
+
+-- Conduccion de voces (Voice Leading): mantiene notas comunes y minimiza saltos
+function ProTools.voice_lead_chord(prev_notes, symbol, min_midi, max_midi)
+  min_midi = min_midi or 48 -- C3 (rango del Manual para acordes: C3-B3 / C4)
+  max_midi = max_midi or 71 -- B4
+  local root_pc, pcs, formula = ProTools.parse_chord_symbol(symbol)
+
+  if type(prev_notes) ~= "table" or #prev_notes == 0 then
+    local base = min_midi + ((root_pc - (min_midi % 12)) % 12)
+    local out = {}
+    for _, iv in ipairs(formula) do
+      local n = base + iv
+      while n > max_midi do n = n - 12 end
+      while n < min_midi do n = n + 12 end
+      out[#out + 1] = n
+    end
+    table.sort(out)
+    return out
+  end
+
+  local center = 0
+  for _, n in ipairs(prev_notes) do center = center + n end
+  center = center / #prev_notes
+
+  local out = {}
+  local used = {}
+  for _, pc in ipairs(pcs) do
+    -- Buscar la octava de `pc` mas cercana a cualquier nota previa (priorizando notas comunes)
+    local best_n, best_cost = nil, 9999
+    for oct = 0, 10 do
+      local cand = oct * 12 + pc
+      if cand >= min_midi and cand <= max_midi and not used[cand] then
+        local min_d = 999
+        for _, pn in ipairs(prev_notes) do
+          local d = math.abs(cand - pn)
+          if d < min_d then min_d = d end
+        end
+        local cost = min_d * 10 + math.abs(cand - center)
+        if cost < best_cost then
+          best_cost = cost
+          best_n = cand
+        end
+      end
+    end
+    if best_n then
+      used[best_n] = true
+      out[#out + 1] = best_n
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+function ProTools.create_midi_item(track_ref, start_qn, length_qn, name)
+  local tr = resolve_track(track_ref)
+  if not tr then error("create_midi_item: pista no encontrada", 0) end
+  start_qn = tonumber(start_qn) or 0
+  length_qn = tonumber(length_qn) or 16
+  local t_start = reaper.TimeMap2_QNToTime(0, start_qn)
+  local t_end   = reaper.TimeMap2_QNToTime(0, start_qn + length_qn)
+  local item = reaper.CreateNewMIDIItemInProj(tr, t_start, t_end, false)
+  if not item then error("create_midi_item: fallo al crear item MIDI", 0) end
+  local take = reaper.GetActiveTake(item)
+  if take and name then
+    reaper.GetSetMediaItemTakeInfo_String(take, "P_NAME", tostring(name), true)
+  end
+  return item, take
+end
+
+-- Inserta notas MIDI con humanizacion de velocidad y micro-desplazamiento (±5..15 ms)
+function ProTools.insert_notes(take, notes, humanize_opts)
+  if not take then error("insert_notes: take MIDI invalido", 0) end
+  humanize_opts = humanize_opts or {}
+  local vel_jitter  = tonumber(humanize_opts.vel_jitter) or 0
+  local timing_ms   = tonumber(humanize_opts.timing_ms) or 0
+  local bpm         = reaper.Master_GetTempo() or 120
+  local sec_per_qn  = 60.0 / math.max(20, bpm)
+
+  for _, n in ipairs(notes or {}) do
+    local pitch = type(n.pitch) == "string" and ProTools.note_to_midi(n.pitch)
+      or math.floor(tonumber(n.pitch) or 60)
+    local start_qn = tonumber(n.start_qn) or 0
+    local len_qn   = math.max(0.05, tonumber(n.len_qn) or 1.0)
+    local vel      = math.floor(tonumber(n.vel) or 96)
+    local chan     = math.floor(tonumber(n.chan) or 0)
+
+    if timing_ms > 0 and n.humanize ~= false then
+      local offset_ms = (math.random() * 2 - 1) * timing_ms
+      start_qn = math.max(0, start_qn + (offset_ms / 1000.0) / sec_per_qn)
+    end
+    if vel_jitter > 0 and n.humanize ~= false then
+      vel = vel + math.random(-vel_jitter, vel_jitter)
+    end
+    vel = math.max(1, math.min(127, vel))
+
+    local t0 = reaper.TimeMap2_QNToTime(0, start_qn)
+    local t1 = reaper.TimeMap2_QNToTime(0, start_qn + len_qn)
+    local ppq0 = reaper.MIDI_GetPPQPosFromProjTime(take, t0)
+    local ppq1 = reaper.MIDI_GetPPQPosFromProjTime(take, t1)
+    if ppq1 <= ppq0 then ppq1 = ppq0 + 120 end
+
+    reaper.MIDI_InsertNote(take, false, false, ppq0, ppq1, chan, pitch, vel, true)
+  end
+  reaper.MIDI_Sort(take)
+  return true
+end
+
+-- Genera una progresion de acordes con Voice Leading en rango C3-B3 (Manual Parte III)
+function ProTools.insert_chord_progression(track_ref, opts)
+  opts = opts or {}
+  local chords    = opts.chords or { "Cm9", "Abmaj7", "Fm9", "G7" }
+  local start_qn  = tonumber(opts.start_qn) or 0
+  local beats_per = tonumber(opts.beats_per_chord) or 4
+  local total_qn  = #chords * beats_per
+  local item, take = ProTools.create_midi_item(track_ref, start_qn, total_qn, opts.name or "Chords")
+
+  local prev = nil
+  local notes = {}
+  local min_midi = tonumber(opts.min_midi) or 48 -- C3
+  local max_midi = tonumber(opts.max_midi) or 67 -- G4 (deja aire para melodia C4-C6)
+  local base_vel = tonumber(opts.velocity) or 82
+  local strum_qn = (tonumber(opts.strum_ms) or 12) / 1000.0 * ((reaper.Master_GetTempo() or 120) / 60.0)
+
+  for idx, sym in ipairs(chords) do
+    local voiced = ProTools.voice_lead_chord(prev, sym, min_midi, max_midi)
+    prev = voiced
+    local chord_qn = start_qn + (idx - 1) * beats_per
+    for vi, pitch in ipairs(voiced) do
+      notes[#notes + 1] = {
+        pitch = pitch,
+        start_qn = chord_qn + (vi - 1) * strum_qn,
+        len_qn = math.max(0.25, beats_per - 0.08),
+        vel = base_vel + (vi == 1 and 6 or 0),
+      }
+    end
+  end
+
+  ProTools.insert_notes(take, notes, {
+    vel_jitter = tonumber(opts.vel_jitter) or 6,
+    timing_ms = tonumber(opts.timing_ms) or 8,
+  })
+  return item, take
+end
+
+-- Genera linea de Sub-Bajo / 808 estrictamente monofonica en C1-B2 (MIDI 24-47)
+function ProTools.insert_bassline(track_ref, opts)
+  opts = opts or {}
+  local chords    = opts.chords or { "Cm9", "Abmaj7", "Fm9", "G7" }
+  local start_qn  = tonumber(opts.start_qn) or 0
+  local beats_per = tonumber(opts.beats_per_chord) or 4
+  local style     = tostring(opts.style or "trap"):lower()
+  local total_qn  = #chords * beats_per
+  local item, take = ProTools.create_midi_item(track_ref, start_qn, total_qn, opts.name or "Bass / 808")
+
+  local notes = {}
+  for idx, sym in ipairs(chords) do
+    local root_pc = ProTools.parse_chord_symbol(sym)
+    -- Rango C1-B2 (36 = C2; bajar a 28..43 segun fundamental para peso subgrave 40-70 Hz)
+    local pitch = 36 + root_pc
+    if pitch > 43 then pitch = pitch - 12 end -- mantener entre E1 (28) y G2 (43)
+    local bar_qn = start_qn + (idx - 1) * beats_per
+
+    if style == "reggaeton" or style == "dembow" then
+      -- Patron sincronizado con dembow (1, 1.75, 3, 3.75)
+      local hits = { { 0, 1.5, 112 }, { 1.75, 1.0, 96 }, { 3.0, 0.85, 108 } }
+      for _, h in ipairs(hits) do
+        if h[1] < beats_per then
+          notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn + h[1], len_qn = h[2], vel = h[3] }
+        end
+      end
+    elseif style == "trap" or style == "808" then
+      -- 808 sostenido con acento en 1 y sincopa en 2.5
+      notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn, len_qn = 2.4, vel = 118 }
+      if beats_per >= 4 then
+        notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn + 2.5, len_qn = 1.35, vel = 104 }
+      end
+    else
+      -- Pop / Rock: fundamentales + 5a puntual al final del compas
+      notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn, len_qn = 1.9, vel = 108 }
+      if beats_per >= 4 then
+        notes[#notes + 1] = { pitch = pitch, start_qn = bar_qn + 2.0, len_qn = 1.4, vel = 98 }
+        notes[#notes + 1] = { pitch = pitch + 7 <= 47 and (pitch + 7) or pitch,
+          start_qn = bar_qn + 3.5, len_qn = 0.45, vel = 90 }
+      end
+    end
+  end
+
+  ProTools.insert_notes(take, notes, { vel_jitter = 4, timing_ms = 5 })
+  return item, take
+end
+
+-- Genera arpegio / pluck en rango C4-B4 (MIDI 60-71) dejando respirar la voz
+function ProTools.insert_arpeggio(track_ref, opts)
+  opts = opts or {}
+  local chords    = opts.chords or { "Cm9", "Abmaj7", "Fm9", "G7" }
+  local start_qn  = tonumber(opts.start_qn) or 0
+  local beats_per = tonumber(opts.beats_per_chord) or 4
+  local step_qn   = tonumber(opts.step_qn) or 0.5 -- corcheas
+  local leave_vocal_space = opts.leave_vocal_space ~= false
+  local total_qn  = #chords * beats_per
+  local item, take = ProTools.create_midi_item(track_ref, start_qn, total_qn, opts.name or "Arp / Pluck")
+
+  local notes = {}
+  for idx, sym in ipairs(chords) do
+    local voiced = ProTools.voice_lead_chord(nil, sym, 60, 71)
+    if #voiced == 0 then voiced = { 60, 64, 67 } end
+    local bar_qn = start_qn + (idx - 1) * beats_per
+    local steps = math.floor(beats_per / step_qn)
+    -- Si leave_vocal_space, escribir motivo de 4 notas y dejar silencios al final
+    local active_steps = leave_vocal_space and math.min(steps, 5) or steps
+    for s = 0, active_steps - 1 do
+      local pitch = voiced[(s % #voiced) + 1]
+      notes[#notes + 1] = {
+        pitch = pitch,
+        start_qn = bar_qn + s * step_qn,
+        len_qn = step_qn * 0.75,
+        vel = (s == 0) and 98 or 78,
+      }
+    end
+  end
+
+  ProTools.insert_notes(take, notes, { vel_jitter = 7, timing_ms = 9 })
+  return item, take
+end
+
+-- Genera patron de bateria GM (Kick 36, Snare 38, Clap 39, CHH 42, OHH 46)
+-- con acentos 110-127, notas fantasma 45-70 y micro-desplazamiento ±5-15 ms
+function ProTools.insert_drum_pattern(track_ref, opts)
+  opts = opts or {}
+  local style    = tostring(opts.style or "trap"):lower()
+  local bars     = math.max(1, math.floor(tonumber(opts.bars) or 4))
+  local start_qn = tonumber(opts.start_qn) or 0
+  local total_qn = bars * 4
+  local item, take = ProTools.create_midi_item(track_ref, start_qn, total_qn, opts.name or ("Drums - " .. style))
+
+  local KICK, SNARE, CLAP, CHH, OHH = 36, 38, 39, 42, 46
+  local notes = {}
+
+  for bar = 0, bars - 1 do
+    local b0 = start_qn + bar * 4
+    if style == "reggaeton" or style == "dembow" then
+      -- Patron Dembow clasico: Kick a negras (0,1,2,3) + Snare en 0.75, 1.5, 2.75, 3.5
+      for beat = 0, 3 do
+        notes[#notes + 1] = { pitch = KICK, start_qn = b0 + beat, len_qn = 0.25, vel = 122, humanize = false }
+      end
+      for _, s_pos in ipairs({ 0.75, 1.5, 2.75, 3.5 }) do
+        local is_accent = (s_pos == 0.75 or s_pos == 2.75)
+        notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + s_pos, len_qn = 0.2, vel = is_accent and 118 or 106 }
+      end
+      for s = 0, 7 do
+        notes[#notes + 1] = { pitch = CHH, start_qn = b0 + s * 0.5, len_qn = 0.15, vel = (s % 2 == 0) and 88 or 58 }
+      end
+    elseif style == "trap" then
+      -- Trap moderno: Kick sincopado, Snare/Clap en tiempo 3 (half-time), HH 16os + rolls de tresillos
+      for _, k_pos in ipairs({ 0.0, 2.5, (bar % 2 == 1) and 3.25 or nil }) do
+        notes[#notes + 1] = { pitch = KICK, start_qn = b0 + k_pos, len_qn = 0.25, vel = 124, humanize = false }
+      end
+      notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + 2.0, len_qn = 0.25, vel = 120 }
+      notes[#notes + 1] = { pitch = CLAP,  start_qn = b0 + 2.0, len_qn = 0.25, vel = 112 }
+      -- Hi-hats con notas fantasma y roll de 32avos/tresillos al final de compases pares
+      for s = 0, 7 do
+        local pos = b0 + s * 0.5
+        if s == 7 and (bar % 2 == 1) then
+          -- Roll de tresillos de semicorchea en el ultimo medio tiempo
+          for r = 0, 2 do
+            notes[#notes + 1] = { pitch = CHH, start_qn = pos + r * (0.5 / 3), len_qn = 0.1, vel = 62 + r * 18 }
+          end
+        else
+          notes[#notes + 1] = { pitch = CHH, start_qn = pos, len_qn = 0.15, vel = (s % 2 == 0) and 104 or 60 }
+        end
+      end
+      notes[#notes + 1] = { pitch = OHH, start_qn = b0 + 1.5, len_qn = 0.35, vel = 82 }
+    else
+      -- Pop / Rock: Acentos en 2 y 4 (tiempos 1.0 y 3.0 en 0-based QN) + notas fantasma de caja
+      for _, k_pos in ipairs({ 0.0, 2.0, 2.5 }) do
+        notes[#notes + 1] = { pitch = KICK, start_qn = b0 + k_pos, len_qn = 0.25, vel = 120, humanize = false }
+      end
+      notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + 1.0, len_qn = 0.25, vel = 118 }
+      notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + 3.0, len_qn = 0.25, vel = 122 }
+      -- Notas fantasma (45-70)
+      notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + 1.75, len_qn = 0.15, vel = 56 }
+      notes[#notes + 1] = { pitch = SNARE, start_qn = b0 + 3.75, len_qn = 0.15, vel = 52 }
+      for s = 0, 7 do
+        notes[#notes + 1] = { pitch = CHH, start_qn = b0 + s * 0.5, len_qn = 0.18, vel = (s % 2 == 0) and 105 or 66 }
+      end
+    end
+  end
+
+  ProTools.insert_notes(take, notes, {
+    vel_jitter = tonumber(opts.vel_jitter) or 5,
+    timing_ms = tonumber(opts.timing_ms) or 10,
+  })
+  return item, take
+end
+
+-- -----------------------------------------------------------------------------
+-- 3. PLUGINS FX Y AJUSTE DE PARAMETROS POR NOMBRE
+-- -----------------------------------------------------------------------------
+function ProTools.add_fx_by_name(track_ref, fx_name, opts)
+  local tr = resolve_track(track_ref)
+  if not tr then error("add_fx_by_name: pista no encontrada", 0) end
+  opts = opts or {}
+  -- instantiate: -1 siempre crea nueva instancia, 1 reutiliza si ya existe
+  local instantiate = opts.reuse_existing and 1 or -1
+  local fx_idx = reaper.TrackFX_AddByName(tr, tostring(fx_name), false, instantiate)
+  if fx_idx < 0 then
+    -- Segundo intento eliminando prefijo de formato si el nombre completo no coincidiera
+    local bare = tostring(fx_name):gsub("^[^:]+:%s*", "")
+    if bare ~= fx_name then
+      fx_idx = reaper.TrackFX_AddByName(tr, bare, false, instantiate)
+    end
+  end
+  if fx_idx < 0 and not opts.optional then
+    error("No se pudo insertar el plugin '" .. tostring(fx_name) .. "'", 0)
+  end
+  return fx_idx
+end
+
+-- Inserta el mejor plugin disponible en Linux segun la topologia del Manual
+-- (prioriza VST3/LV2/CLAP instalados y respalda con Cockos/ReEQ)
+function ProTools.add_best_fx_for_role(track_ref, role, opts)
+  opts = opts or {}
+  local candidates = (ProContext and ProContext.get_best_plugins_for_role)
+    and ProContext.get_best_plugins_for_role(role)
+    or { "VST: ReaEQ (Cockos)" }
+  for _, name in ipairs(candidates) do
+    local fx_idx = ProTools.add_fx_by_name(track_ref, name, {
+      reuse_existing = opts.reuse_existing,
+      optional = true,
+    })
+    if fx_idx and fx_idx >= 0 then
+      return fx_idx, name
+    end
+  end
+  error("No se encontro ningun plugin disponible para el rol: " .. tostring(role), 0)
+end
+
+function ProTools.get_fx_params(track_ref, fx_idx)
+  local tr = resolve_track(track_ref)
+  if not tr then return {} end
+  local count = reaper.TrackFX_GetNumParams(tr, fx_idx) or 0
+  local out = {}
+  for p = 0, count - 1 do
+    local _, pname = reaper.TrackFX_GetParamName(tr, fx_idx, p, "")
+    local norm = reaper.TrackFX_GetParamNormalized(tr, fx_idx, p) or 0
+    local _, fmt = reaper.TrackFX_GetFormattedParamValue(tr, fx_idx, p, "")
+    out[#out + 1] = { idx = p, name = pname, norm = norm, formatted = fmt }
+  end
+  return out
+end
+
+-- Tabla de alias comunes para busqueda flexible de parametros FX (VST3 / LV2 / CLAP / Cockos)
+local FX_PARAM_ALIAS_GROUPS = {
+  { "thresh", "threshold", "thr", "trig", "trigger" },
+  { "freq", "frequency", "cutoff", "hz", "fc", "center freq", "centre freq" },
+  { "ratio", "rat", "slope", "comp ratio" },
+  { "attack", "att", "atk", "attack time" },
+  { "release", "rel", "release time" },
+  { "gain", "makeup", "make up", "makeup gain", "output", "output gain", "out gain", "out", "trim", "boost", "level" },
+  { "ceiling", "ceil", "out ceiling", "output ceiling", "max output", "true peak", "limit", "out level" },
+  { "wet", "mix", "dry/wet", "dry wet", "wet/dry", "blend", "balance", "wet gain", "wet level" },
+  { "dry", "dry gain", "dry level", "dry mix" },
+  { "q", "bandwidth", "bw", "resonance", "res", "oct", "width" },
+  { "knee", "soft knee", "knee size" },
+  { "drive", "sat", "saturation", "input", "in gain", "input gain", "clip", "amount", "warmth", "grit", "preamp" },
+  { "detector", "detector input", "signin", "sign in", "sidechain", "sc input", "ext sc", "aux", "key input", "key" },
+  { "hpf", "hp", "high pass", "highpass", "low cut", "lowcut", "lo cut", "sub cut", "low-cut", "high-pass" },
+  { "lpf", "lp", "low pass", "lowpass", "high cut", "highcut", "hi cut", "high-cut", "low-pass" },
+  { "predelay", "pre-delay", "pre delay", "pre dly" },
+  { "size", "room", "room size", "decay", "decay time", "reverb time", "rt60", "time", "length" },
+  { "feedback", "fb", "regen", "regeneration", "repeats" },
+  { "oversampling", "oversample", "os", "isp" },
+  { "monomaker", "mono maker", "mono freq", "low mono", "bass mono", "mono bass" },
+  { "stereo", "stereo width", "side gain", "spread", "imager", "image" },
+  { "range", "max reduction", "max gr", "depth", "reduction" },
+  { "rms", "rms size", "rms window" },
+  { "auto", "auto release", "auto makeup", "auto make-up", "auto-release" },
+}
+
+local function normalize_param_token(s)
+  local low = tostring(s or ""):lower()
+  low = low:gsub("[%-%_/%.%:%,%(%)%[%]%+]", " ")
+  low = low:gsub("%s+", " "):match("^%s*(.-)%s*$")
+  return low or ""
+end
+
+local function expand_param_aliases(query)
+  local norm_q = normalize_param_token(query)
+  local list = { norm_q }
+  local seen = { [norm_q] = true }
+  if norm_q == "" then return list end
+
+  for _, group in ipairs(FX_PARAM_ALIAS_GROUPS) do
+    local matched = false
+    for _, term in ipairs(group) do
+      local nt = normalize_param_token(term)
+      if nt == norm_q then
+        matched = true
+        break
+      end
+    end
+    if matched then
+      for _, term in ipairs(group) do
+        local nt = normalize_param_token(term)
+        if nt ~= "" and not seen[nt] then
+          seen[nt] = true
+          list[#list + 1] = nt
+        end
+      end
+    end
+  end
+  return list
+end
+
+local function token_word_match(haystack, needle)
+  if needle == "" then return false end
+  if haystack == needle then return true end
+  local padded = " " .. haystack .. " "
+  return padded:find(" " .. needle .. " ", 1, true) ~= nil
+end
+
+-- Busca el mejor indice de parametro usando coincidencia exacta, palabra completa,
+-- subcadena y tabla de alias comunes (thresh/threshold, freq/frequency, att/attack, etc.)
+function ProTools.find_fx_param(track_ref, fx_idx, param_query)
+  local tr = resolve_track(track_ref)
+  if not tr then return nil, nil end
+  local count = reaper.TrackFX_GetNumParams(tr, fx_idx) or 0
+  if count <= 0 then return nil, nil end
+
+  local norm_q = normalize_param_token(param_query)
+  if norm_q == "" then return nil, nil end
+  local aliases = expand_param_aliases(norm_q)
+
+  local params = {}
+  for p = 0, count - 1 do
+    local _, raw_name = reaper.TrackFX_GetParamName(tr, fx_idx, p, "")
+    params[#params + 1] = {
+      idx = p,
+      raw = raw_name or "",
+      norm = normalize_param_token(raw_name),
+    }
+  end
+
+  -- Nivel 1: Coincidencia exacta con la consulta original
+  for _, item in ipairs(params) do
+    if item.norm == norm_q then return item.idx, item.raw end
+  end
+
+  -- Nivel 2: Coincidencia exacta con alguno de los alias del grupo
+  for ai = 2, #aliases do
+    local al = aliases[ai]
+    for _, item in ipairs(params) do
+      if item.norm == al then return item.idx, item.raw end
+    end
+  end
+
+  -- Nivel 3: Palabra completa con la consulta original (prefiriendo nombre mas corto/especifico)
+  local best_idx, best_raw, best_len = nil, nil, 9999
+  for _, item in ipairs(params) do
+    if token_word_match(item.norm, norm_q) and #item.norm < best_len then
+      best_idx, best_raw, best_len = item.idx, item.raw, #item.norm
+    end
+  end
+  if best_idx then return best_idx, best_raw end
+
+  -- Nivel 4: Subcadena con la consulta original (solo si tiene >= 2 caracteres)
+  if #norm_q >= 2 then
+    for _, item in ipairs(params) do
+      if item.norm:find(norm_q, 1, true) and #item.norm < best_len then
+        best_idx, best_raw, best_len = item.idx, item.raw, #item.norm
+      end
+    end
+    if best_idx then return best_idx, best_raw end
+  end
+
+  -- Nivel 5: Palabra completa o subcadena con alias del grupo
+  for ai = 2, #aliases do
+    local al = aliases[ai]
+    for _, item in ipairs(params) do
+      local hit = token_word_match(item.norm, al) or (#al >= 3 and item.norm:find(al, 1, true) ~= nil)
+      if hit and #item.norm < best_len then
+        best_idx, best_raw, best_len = item.idx, item.raw, #item.norm
+      end
+    end
+    if best_idx then return best_idx, best_raw end
+  end
+
+  return nil, nil
+end
+
+-- Busca un parametro por nombre/alias y aplica TrackFX_SetParamNormalized (0..1)
+function ProTools.set_fx_param_by_name(track_ref, fx_idx, param_query, norm_value)
+  local tr = resolve_track(track_ref)
+  if not tr then return false, "Pista no encontrada" end
+  local best_idx, matched_name = ProTools.find_fx_param(tr, fx_idx, param_query)
+  if not best_idx then
+    return false, "Parametro no encontrado: " .. tostring(param_query)
+  end
+
+  local clamped = math.max(0.0, math.min(1.0, tonumber(norm_value) or 0.0))
+  reaper.TrackFX_SetParamNormalized(tr, fx_idx, best_idx, clamped)
+  local _, fmt = reaper.TrackFX_GetFormattedParamValue(tr, fx_idx, best_idx, "")
+  return true, best_idx, fmt, matched_name
+end
+
+-- -----------------------------------------------------------------------------
+-- 4. EDICION DE AUDIO VOCAL (Silencios, Respiraciones y Clip Gain via D_VOL)
+-- -----------------------------------------------------------------------------
+-- Mide la envolvente RMS real de un MediaItem usando AudioAccessor
+function ProTools.analyze_item_rms_envelope(item, window_ms)
+  if not item then return nil end
+  local take = reaper.GetActiveTake(item)
+  if not take or reaper.TakeIsMIDI(take) then return nil end
+
+  local src = reaper.GetMediaItemTake_Source(take)
+  local sr = src and reaper.GetMediaSourceSampleRate(src) or 48000
+  if sr <= 0 then sr = 48000 end
+  local ch = src and reaper.GetMediaSourceNumChannels(src) or 1
+  if ch <= 0 then ch = 1 end
+
+  local item_len = reaper.GetMediaItemInfo_Value(item, "D_LENGTH") or 0
+  if item_len <= 0.02 then return nil end
+
+  local win_sec = math.max(0.015, (tonumber(window_ms) or 40) / 1000.0)
+  local samples_per_win = math.max(64, math.floor(sr * win_sec))
+  local accessor = reaper.CreateTakeAudioAccessor(take)
+  if not accessor then return nil end
+
+  local buf = reaper.new_array(samples_per_win * ch)
+  local frames = {}
+  local t = 0.0
+  local total_sq, total_n = 0.0, 0
+
+  while t < item_len do
+    buf.clear()
+    local ret = reaper.GetAudioAccessorSamples(accessor, sr, ch, t, samples_per_win, buf)
+    if ret > 0 then
+      local sum_sq = 0.0
+      local peak = 0.0
+      local n = samples_per_win * ch
+      for i = 1, n do
+        local v = buf[i]
+        local av = math.abs(v)
+        if av > peak then peak = av end
+        sum_sq = sum_sq + v * v
+      end
+      local rms = math.sqrt(sum_sq / math.max(1, n))
+      total_sq = total_sq + sum_sq
+      total_n = total_n + n
+      frames[#frames + 1] = {
+        time = t,
+        rms_db = lin_to_db(rms),
+        peak_db = lin_to_db(peak),
+      }
+    end
+    t = t + win_sec
+  end
+
+  reaper.DestroyAudioAccessor(accessor)
+  local overall_rms_db = total_n > 0 and lin_to_db(math.sqrt(total_sq / total_n)) or -120.0
+  return {
+    item_pos = reaper.GetMediaItemInfo_Value(item, "D_POSITION"),
+    item_len = item_len,
+    win_sec = win_sec,
+    overall_rms_db = overall_rms_db,
+    frames = frames,
+  }
+end
+
+-- Divide items de audio por frases/silencios y limpia ruido de fondo (Paso 1 Cadena Vocal)
+function ProTools.split_audio_by_silence(track_ref, opts)
+  local tr = resolve_track(track_ref)
+  if not tr then error("split_audio_by_silence: pista no encontrada", 0) end
+  opts = opts or {}
+  local thresh_db   = tonumber(opts.threshold_db) or -42.0
+  local min_sil_sec = tonumber(opts.min_silence_sec) or 0.22
+  local pad_sec     = tonumber(opts.pad_sec) or 0.04
+  local fade_sec    = tonumber(opts.fade_sec) or 0.015
+  local delete_sil  = opts.delete_silence ~= false
+
+  -- Capturar items originales antes de dividir
+  local orig_items = {}
+  for i = 0, reaper.CountTrackMediaItems(tr) - 1 do
+    orig_items[#orig_items + 1] = reaper.GetTrackMediaItem(tr, i)
+  end
+
+  local split_count = 0
+  local removed_count = 0
+
+  for _, item in ipairs(orig_items) do
+    local env = ProTools.analyze_item_rms_envelope(item, 30)
+    if env and #env.frames > 0 then
+      -- Identificar regiones activas vs silencio
+      local cut_points = {}
+      local in_silence = env.frames[1].rms_db < thresh_db
+      local sil_start = in_silence and env.frames[1].time or nil
+
+      for idx, fr in ipairs(env.frames) do
+        local is_sil = fr.rms_db < thresh_db
+        if is_sil and not in_silence then
+          in_silence = true
+          sil_start = fr.time
+        elseif (not is_sil) and in_silence then
+          in_silence = false
+          local sil_dur = fr.time - (sil_start or fr.time)
+          if sil_dur >= min_sil_sec then
+            local c1 = env.item_pos + math.max(0, (sil_start or 0) + pad_sec)
+            local c2 = env.item_pos + math.max(0, fr.time - pad_sec)
+            if c1 > env.item_pos + 0.02 and c1 < env.item_pos + env.item_len - 0.02 then
+              cut_points[#cut_points + 1] = c1
+            end
+            if c2 > c1 + 0.05 and c2 < env.item_pos + env.item_len - 0.02 then
+              cut_points[#cut_points + 1] = c2
+            end
+          end
+        end
+      end
+
+      -- Ejecutar cortes de derecha a izquierda
+      table.sort(cut_points, function(a, b) return a > b end)
+      for _, cp in ipairs(cut_points) do
+        local right = reaper.SplitMediaItem(item, cp)
+        if right then split_count = split_count + 1 end
+      end
+    end
+  end
+
+  -- Evaluar segmentos resultantes: borrar/mutear silencios y aplicar micro-fades
+  local to_delete = {}
+  for i = 0, reaper.CountTrackMediaItems(tr) - 1 do
+    local it = reaper.GetTrackMediaItem(tr, i)
+    local env = ProTools.analyze_item_rms_envelope(it, 40)
+    if env then
+      local max_rms = -120.0
+      for _, fr in ipairs(env.frames) do
+        if fr.rms_db > max_rms then max_rms = fr.rms_db end
+      end
+      if max_rms < thresh_db then
+        if delete_sil then
+          to_delete[#to_delete + 1] = it
+        else
+          reaper.SetMediaItemInfo_Value(it, "B_MUTE", 1)
+        end
+      else
+        reaper.SetMediaItemInfo_Value(it, "D_FADEINLEN", fade_sec)
+        reaper.SetMediaItemInfo_Value(it, "D_FADEOUTLEN", fade_sec)
+      end
+    end
+  end
+  for _, it in ipairs(to_delete) do
+    reaper.DeleteTrackMediaItem(tr, it)
+    removed_count = removed_count + 1
+  end
+
+  return { splits = split_count, removed_silences = removed_count }
+end
+
+-- Atenua respiraciones (segmentos cortos de nivel intermedio entre frases)
+function ProTools.attenuate_breaths(track_ref, opts)
+  local tr = resolve_track(track_ref)
+  if not tr then error("attenuate_breaths: pista no encontrada", 0) end
+  opts = opts or {}
+  local min_db    = tonumber(opts.min_db) or -44.0
+  local max_db    = tonumber(opts.max_db) or -24.0
+  local max_dur   = tonumber(opts.max_duration_sec) or 0.65
+  local cut_db    = tonumber(opts.attenuation_db) or -10.0
+
+  local attenuated = 0
+  for i = 0, reaper.CountTrackMediaItems(tr) - 1 do
+    local it = reaper.GetTrackMediaItem(tr, i)
+    local len = reaper.GetMediaItemInfo_Value(it, "D_LENGTH") or 0
+    if len > 0.05 and len <= max_dur then
+      local env = ProTools.analyze_item_rms_envelope(it, 30)
+      if env and env.overall_rms_db >= min_db and env.overall_rms_db <= max_db then
+        local cur_vol = reaper.GetMediaItemInfo_Value(it, "D_VOL") or 1.0
+        reaper.SetMediaItemInfo_Value(it, "D_VOL", cur_vol * db_to_lin(cut_db))
+        reaper.SetMediaItemInfo_Value(it, "D_FADEINLEN", 0.02)
+        reaper.SetMediaItemInfo_Value(it, "D_FADEOUTLEN", 0.02)
+        attenuated = attenuated + 1
+      end
+    end
+  end
+  return { attenuated_breaths = attenuated }
+end
+
+-- Nivelacion de Clip Gain (D_VOL) por frase/item vocal antes de la compresion
+function ProTools.level_vocal_clip_gain(track_ref, opts)
+  local tr = resolve_track(track_ref)
+  if not tr then error("level_vocal_clip_gain: pista no encontrada", 0) end
+  opts = opts or {}
+  local target_rms_db = tonumber(opts.target_rms_db) or -18.0
+  local max_boost_db  = tonumber(opts.max_boost_db) or 8.0
+  local max_cut_db    = tonumber(opts.max_cut_db) or 10.0
+  local min_active_db = tonumber(opts.min_active_db) or -38.0
+
+  local leveled = 0
+  for i = 0, reaper.CountTrackMediaItems(tr) - 1 do
+    local it = reaper.GetTrackMediaItem(tr, i)
+    if reaper.GetMediaItemInfo_Value(it, "B_MUTE") == 0 then
+      local env = ProTools.analyze_item_rms_envelope(it, 40)
+      if env and env.overall_rms_db > min_active_db then
+        local cur_vol = reaper.GetMediaItemInfo_Value(it, "D_VOL") or 1.0
+        local cur_vol_db = lin_to_db(cur_vol)
+        local effective_rms = env.overall_rms_db + cur_vol_db
+        local delta = target_rms_db - effective_rms
+        delta = math.max(-max_cut_db, math.min(max_boost_db, delta))
+        local new_vol = db_to_lin(cur_vol_db + delta)
+        reaper.SetMediaItemInfo_Value(it, "D_VOL", new_vol)
+        reaper.SetMediaItemInfo_Value(it, "D_FADEINLEN", 0.012)
+        reaper.SetMediaItemInfo_Value(it, "D_FADEOUTLEN", 0.012)
+        leveled = leveled + 1
+      end
+    end
+  end
+  return { leveled_items = leveled, target_rms_db = target_rms_db }
+end
+
+-- -----------------------------------------------------------------------------
+-- 5. ENVIOS, REVERB CON SIDECHAIN (200 Hz-6 kHz) Y DELAY AUTOMATIZADO
+-- -----------------------------------------------------------------------------
+function ProTools.create_send(src_ref, dst_ref, opts)
+  local src = resolve_track(src_ref)
+  local dst = resolve_track(dst_ref)
+  if not src or not dst then error("create_send: pista origen o destino no encontrada", 0) end
+  opts = opts or {}
+  local sidx = reaper.CreateTrackSend(src, dst)
+  if sidx < 0 then error("create_send: fallo al crear envio", 0) end
+  if opts.vol_db ~= nil then
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "D_VOL", db_to_lin(opts.vol_db))
+  end
+  if opts.pan ~= nil then
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "D_PAN", math.max(-1, math.min(1, tonumber(opts.pan) or 0)))
+  end
+  if opts.mode ~= nil then
+    -- 0=Post-Fader, 1=Pre-FX, 3=Pre-Fader (Post-FX)
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "I_SENDMODE", math.floor(tonumber(opts.mode) or 0))
+  end
+  if opts.src_chan ~= nil then
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "I_SRCCHAN", math.floor(tonumber(opts.src_chan) or 0))
+  end
+  if opts.dst_chan ~= nil then
+    -- 0=1/2, 2=3/4 (sidechain)
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "I_DSTCHAN", math.floor(tonumber(opts.dst_chan) or 0))
+  end
+  return sidx
+end
+
+-- Helper interno: reutiliza envio existente entre src y dst con el mismo dst_chan o crea uno nuevo
+local function find_or_create_send(src, dst, opts)
+  opts = opts or {}
+  local target_dst_chan = math.floor(tonumber(opts.dst_chan) or 0)
+  local num_sends = reaper.GetTrackNumSends(src, 0) or 0
+  local sidx = nil
+  for i = 0, num_sends - 1 do
+    local d = reaper.GetTrackSendInfo_Value(src, 0, i, "P_DESTTRACK")
+    local dc = math.floor(reaper.GetTrackSendInfo_Value(src, 0, i, "I_DSTCHAN") or 0)
+    if type(d) == "userdata" and d == dst and dc == target_dst_chan then
+      sidx = i
+      break
+    end
+  end
+  if sidx == nil then
+    sidx = reaper.CreateTrackSend(src, dst)
+    if sidx < 0 then error("create_send: fallo al crear envio", 0) end
+  end
+  if opts.vol_db ~= nil then
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "D_VOL", db_to_lin(opts.vol_db))
+  end
+  if opts.pan ~= nil then
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "D_PAN", math.max(-1, math.min(1, tonumber(opts.pan) or 0)))
+  end
+  if opts.mode ~= nil then
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "I_SENDMODE", math.floor(tonumber(opts.mode) or 0))
+  end
+  if opts.src_chan ~= nil then
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "I_SRCCHAN", math.floor(tonumber(opts.src_chan) or 0))
+  end
+  reaper.SetTrackSendInfo_Value(src, 0, sidx, "I_DSTCHAN", target_dst_chan)
+  if opts.disable_midi then
+    reaper.SetTrackSendInfo_Value(src, 0, sidx, "I_MIDIFLAGS", 31)
+  end
+  return sidx
+end
+
+-- Helper interno: selecciona Auxiliary Input L+R (canales 3/4) en ReaComp (param 8 = SignIn)
+local function set_reacomp_detector_aux_lr(track, fx_idx)
+  local det_idx = ProTools.find_fx_param(track, fx_idx, "signin")
+    or ProTools.find_fx_param(track, fx_idx, "detector")
+    or 8
+  -- Barrer valores normalizados discretos buscando texto "Auxiliary" / "3/4"
+  for step = 0, 20 do
+    local norm = step / 20.0
+    reaper.TrackFX_SetParamNormalized(track, fx_idx, det_idx, norm)
+    local _, fmt = reaper.TrackFX_GetFormattedParamValue(track, fx_idx, det_idx, "")
+    local fl = tostring(fmt or ""):lower()
+    if fl:find("aux", 1, true) and (fl:find("l+r", 1, true) or fl:find("stereo", 1, true) or fl:find("3/4", 1, true) or fl:find("input", 1, true)) then
+      return true, fmt
+    end
+  end
+  -- Respaldo verificado de ReaComp (SignIn param 8: 1.0 = Auxiliary Input L+R)
+  reaper.TrackFX_SetParamNormalized(track, fx_idx, det_idx, 1.0)
+  return true
+end
+
+-- Paso 5 Cadena Vocal: Bus de Reverb filtrado (200 Hz-6 kHz) + Compresor Sidechain 3/4
+-- Configura automaticamente I_NCHAN = 4 y envio sidechain a canales 3/4 (I_DSTCHAN = 2)
+function ProTools.setup_sidechain_reverb_bus(vocal_ref, opts)
+  local vocal = resolve_track(vocal_ref)
+  if not vocal then error("setup_sidechain_reverb_bus: pista vocal no encontrada", 0) end
+  opts = opts or {}
+  local bus_name = opts.bus_name or "FX - Vocal Reverb SC"
+  local bus = ProTools.create_track(bus_name, {
+    reuse_existing = true,
+    color = "#06B6D4",
+    vol_db = tonumber(opts.return_db) or -8.0,
+  })
+  -- Configurar automaticamente 4 canales en el bus para recibir Sidechain en 3/4
+  local cur_ch = reaper.GetMediaTrackInfo_Value(bus, "I_NCHAN") or 2
+  if cur_ch < 4 then
+    reaper.SetMediaTrackInfo_Value(bus, "I_NCHAN", 4)
+  end
+
+  -- 1. Reverb (100% wet, 0% dry)
+  local rev_idx = ProTools.add_best_fx_for_role(bus, "reverb", { reuse_existing = true })
+  ProTools.set_fx_param_by_name(bus, rev_idx, "dry", 0.0)
+  ProTools.set_fx_param_by_name(bus, rev_idx, "wet", 1.0)
+  ProTools.set_fx_param_by_name(bus, rev_idx, "mix", 1.0)
+
+  -- 2. EQ paso banda (Manual Integral: filtrar cola de reverb entre 200 Hz y 6 kHz)
+  -- Escalas verificadas de ReaEQ: 0.2344 ~= 200 Hz (Band 1 param 0), 0.7695 ~= 6 kHz (Band 4 param 9)
+  local eq_idx = ProTools.add_fx_by_name(bus, "VST: ReaEQ (Cockos)", { reuse_existing = true, optional = true })
+  if eq_idx and eq_idx >= 0 then
+    local ok_hp = pcall(reaper.TrackFX_SetNamedConfigParm, bus, eq_idx, "BANDTYPE0", "4")
+    pcall(reaper.TrackFX_SetNamedConfigParm, bus, eq_idx, "BANDENABLED0", "1")
+    reaper.TrackFX_SetParamNormalized(bus, eq_idx, 0, 0.2344) -- 200 Hz
+    if not ok_hp then
+      reaper.TrackFX_SetParamNormalized(bus, eq_idx, 1, 0.1250) -- -12 dB shelf si no soportara BANDTYPE
+    end
+    local ok_lp = pcall(reaper.TrackFX_SetNamedConfigParm, bus, eq_idx, "BANDTYPE3", "3")
+    pcall(reaper.TrackFX_SetNamedConfigParm, bus, eq_idx, "BANDENABLED3", "1")
+    reaper.TrackFX_SetParamNormalized(bus, eq_idx, 9, 0.7695) -- 6 kHz
+    if not ok_lp then
+      reaper.TrackFX_SetParamNormalized(bus, eq_idx, 10, 0.1250) -- -12 dB shelf si no soportara BANDTYPE
+    end
+  end
+
+  -- 3. Compresor Sidechain (ReaComp escuchando Auxiliary Input L+R = canales 3/4)
+  -- Escalas verificadas de ReaComp: Threshold lineal (10^(-24/20)=0.0631), Ratio (4-1)/99=0.0303, Attack 5ms=0.01, Release ~175ms=0.035
+  local sc_idx = ProTools.add_fx_by_name(bus, "VST: ReaComp (Cockos)", { reuse_existing = true })
+  set_reacomp_detector_aux_lr(bus, sc_idx)
+  reaper.TrackFX_SetParam(bus, sc_idx, 0, db_to_lin(-24.0))    -- Threshold -24 dBFS
+  reaper.TrackFX_SetParamNormalized(bus, sc_idx, 1, 0.030303)  -- Ratio 4:1
+  reaper.TrackFX_SetParamNormalized(bus, sc_idx, 2, 0.01)      -- Attack ~5 ms
+  reaper.TrackFX_SetParamNormalized(bus, sc_idx, 3, 0.035)     -- Release ~175 ms
+
+  -- Envio principal de audio a la reverb (canales 1/2 -> 1/2, I_DSTCHAN = 0)
+  local audio_send = find_or_create_send(vocal, bus, {
+    vol_db = tonumber(opts.send_db) or -6.0,
+    mode = 0,       -- Post-Fader
+    src_chan = 0,   -- 1/2
+    dst_chan = 0,   -- 1/2
+    disable_midi = true,
+  })
+  -- Envio Sidechain desde la voz seca (canales 1/2 -> 3/4, I_DSTCHAN = 2, Pre-Fader)
+  local sc_send = find_or_create_send(vocal, bus, {
+    vol_db = 0.0,
+    mode = 3,       -- Pre-Fader (Post-FX)
+    src_chan = 0,   -- 1/2
+    dst_chan = 2,   -- canales 3/4 (sidechain)
+    disable_midi = true,
+  })
+
+  return {
+    bus = bus,
+    nchan = 4,
+    audio_send = audio_send,
+    sidechain_send = sc_send,
+    sidechain_dst_chan = 2,
+  }
+end
+
+-- Paso 5 Cadena Vocal: Bus de Delay con automatizacion en finales de frase
+function ProTools.setup_vocal_delay_bus(vocal_ref, opts)
+  local vocal = resolve_track(vocal_ref)
+  if not vocal then error("setup_vocal_delay_bus: pista vocal no encontrada", 0) end
+  opts = opts or {}
+  local bus_name = opts.bus_name or "FX - Vocal Delay"
+  local bus = ProTools.create_track(bus_name, {
+    reuse_existing = true,
+    color = "#F59E0B",
+    vol_db = tonumber(opts.return_db) or -6.0,
+  })
+
+  local dly_idx = ProTools.add_best_fx_for_role(bus, "delay", { reuse_existing = true })
+  ProTools.set_fx_param_by_name(bus, dly_idx, "dry", 0.0)
+  ProTools.set_fx_param_by_name(bus, dly_idx, "wet", 1.0)
+  ProTools.set_fx_param_by_name(bus, dly_idx, "mix", 1.0)
+
+  local sidx = ProTools.create_send(vocal, bus, {
+    vol_db = 0.0,
+    mode = 0,
+    src_chan = 0,
+    dst_chan = 0,
+  })
+
+  -- Automatizar el envio solo en el final de cada item/frase vocal
+  local env = reaper.GetTrackSendInfo_Value(vocal, 0, sidx, "P_ENV:<VOLENV")
+  if type(env) ~= "userdata" and reaper.BR_GetMediaTrackSendInfo_Envelope then
+    env = reaper.BR_GetMediaTrackSendInfo_Envelope(vocal, 0, sidx, 0)
+  end
+  local throws = 0
+  if type(env) == "userdata" then
+    local throw_len = tonumber(opts.throw_sec) or 0.45
+    local send_peak_lin = db_to_lin(tonumber(opts.throw_db) or -3.0)
+    -- Base en silencio (0.0)
+    reaper.InsertEnvelopePoint(env, 0.0, 0.0, 0, 0, false, true)
+    for i = 0, reaper.CountTrackMediaItems(vocal) - 1 do
+      local it = reaper.GetTrackMediaItem(vocal, i)
+      local pos = reaper.GetMediaItemInfo_Value(it, "D_POSITION")
+      local len = reaper.GetMediaItemInfo_Value(it, "D_LENGTH")
+      if len > 0.6 then
+        local t_end = pos + len
+        local t_in  = math.max(pos, t_end - throw_len)
+        reaper.InsertEnvelopePoint(env, math.max(0, t_in - 0.04), 0.0, 0, 0, false, true)
+        reaper.InsertEnvelopePoint(env, t_in, send_peak_lin, 0, 0, false, true)
+        reaper.InsertEnvelopePoint(env, t_end, send_peak_lin, 0, 0, false, true)
+        reaper.InsertEnvelopePoint(env, t_end + 0.08, 0.0, 0, 0, false, true)
+        throws = throws + 1
+      end
+    end
+    reaper.Envelope_SortPoints(env)
+  end
+
+  return { bus = bus, send_idx = sidx, automated_throws = throws }
+end
+
+-- -----------------------------------------------------------------------------
+-- 6. DISPARO DEL BUCLE DE VERIFICACION ESPECTRAL DESDE EL SCRIPT DE GEMINI
+-- -----------------------------------------------------------------------------
+function ProTools.request_verification(opts)
+  if type(ProEars) == "table" and type(ProEars.arm_verification) == "function" then
+    ProEars.arm_verification(opts)
+    return true
+  end
+  return false
+end
+
+return ProTools

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<index version="1" name="mbriggs-reaper">
+  <metadata>
+    <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Sans-Serif;}}
+\fs22
+Michael Briggs is an award-winning audio engineer and producer based in Denton, Texas, available for production, mixing, recording, and mastering. He has worked with over 400 artists on more than 3,000 songs across just about every genre. Voted Best Producer and Best Audio Engineer in North Texas.\par
+\par
+\b Links\b0\par
+\par
+- Website: https://michaelbriggs.audio\par
+- Mastering: https://michaelbriggsmastering.com\par
+- GitHub: https://github.com/michaelbriggsaudio/mbriggs-reaper\par
+}]]></description>
+    <link rel="website" href="https://github.com/michaelbriggsaudio/mbriggs-reaper">GitHub Repository</link>
+    <link rel="website" href="https://michaelbriggs.audio">Michael Briggs Audio</link>
+    <link rel="website" href="https://michaelbriggsmastering.com">Michael Briggs Mastering</link>
+  </metadata>
+  <category name="ReaAssist">
+    <reapack name="ReaAssist.lua" type="script" desc="ReaAssist - The Session-Aware Workflow Assistant for REAPER">
+      <metadata>
+        <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Sans-Serif;}}
+\fs22
+ReaAssist is a session-aware workflow assistant for REAPER. Describe what you want done in plain English and ReaAssist reads your project state, then generates the Lua script, JSFX plugin, plugin parameter changes, or other automation to do it. Press send and the code runs in REAPER, with built-in safety checks for risky patterns.\par
+\par
+\b What It Does\b0\par
+\par
+- Reads your project state (tracks, items, FX chains, plugin parameters, transport, time selection, edit cursor, routing) so requests like "compress the vocal" act on the right target.\par
+- Configures plugins by name and parameter, dialing in precise dB / Hz / ms / % values. Includes verified parameter references for REAPER stock plugins (ReaEQ, ReaComp, ReaXcomp, ReaGate, etc.) and selected third-party plugins (FabFilter Pro-Q 4, Pro-C 3, Pro-L 2, etc.), plus live parameter inspection for many other third-party plugins such as Soundtoys Decapitator and EchoBoy. Aliases auto-resolved.\par
+- Generates Lua scripts on demand: track and item creation, FX configuration, MIDI editing, marker and region placement, theme changes, and anything else the REAPER ReaScript API supports.\par
+- Writes JSFX (custom DSP code) on explicit request when stock plugins do not cover a specific need. Opt-in only; generic effect requests route through stock or third-party plugin workflows.\par
+- Surfaces and fixes mistakes when you tell it what went wrong.\par
+\par
+\b What It Is Not\b0\par
+\par
+ReaAssist is a workflow and automation tool, not a generative creative tool. It does not produce audio, music, samples, lyrics, melodies, or any other creative content. It does not make artistic decisions for you. Its job is to translate workflow steps you already know you want into the script code or plugin configuration that performs them, faster than you would write the code yourself.\par
+\par
+\b Privacy And Local Models\b0\par
+\par
+In addition to cloud providers, ReaAssist supports custom provider endpoints and local models running on your own machine via OpenAI-compatible servers (Ollama, LM Studio, llama.cpp, and similar). Point ReaAssist at a localhost endpoint and your project context, prompts, and responses never leave your computer. Useful when you cannot or prefer not to send session data to a cloud provider, or when you want to keep working offline.\par
+\par
+\b Requirements\b0\par
+\par
+- REAPER 7.0 or later\par
+- ReaImGui extension (install via ReaPack from the ReaTeam Extensions repository)\par
+- An API key from one of the supported cloud providers (Anthropic, OpenAI, Google), or a local / custom-endpoint setup as described above\par
+\par
+\b Getting Started\b0\par
+\par
+After installing, run the action "Script: ReaAssist.lua" from REAPER's Action List. Recommended: bind it to a toolbar button or keyboard shortcut. Screen reader users should install OSARA, then run "Script: ReaAssist_Screen_Reader_Mode.lua" for the accessible workflow. The first launch opens a Settings panel where you enter your provider details and pick your default model. From there, click "+ new chat" and describe what you want done.\par
+\par
+\b Links\b0\par
+\par
+- Website: https://reaassist.app\par
+- GitHub: https://github.com/michaelbriggsaudio/mbriggs-reaper\par
+}]]></description>
+        <link rel="website" href="https://github.com/michaelbriggsaudio/mbriggs-reaper">GitHub Repository</link>
+        <link rel="website" href="https://reaassist.app">ReaAssist Website</link>
+      </metadata>
+      <version name="1.6.5" author="Michael Briggs" time="2026-11-20T06:04:58Z">
+        <changelog><![CDATA[
+- Added Gemini 4 Hydrogen as the new default Gemini model, replacing Gemini 3.8 Flash. With Medium thinking it completed 47 of 51 REAPER tasks in ReaAssist testing at about 4 cents per success, the best balance of quality and cost of any Gemini model tested. It also works with a free Google account.
+
+- Added Gemini 4 Neon, Google's premium model, replacing Gemini 3.1 Pro Preview. With Low thinking it completed 46 of 51 REAPER tasks. It needs a paid Google account and costs about twice as much per success as Hydrogen, so choose it when you want Google's top model; Hydrogen gave similar results in testing.
+
+- GPT-6.2 Sol and GPT-6.2 Astra replace GPT-6.1 Sol and GPT-6 Astra. Astra, OpenAI's premium model, completed 43 of 50 REAPER tasks with Low thinking and Sol completed 40 of 51. Both offer Low to Max thinking and use prompt caching to lower the cost of follow-up messages. GPT-6.1 Terra still scored highest (46 of 51) at the lowest cost per success, so it remains the best everyday OpenAI choice.
+
+- Your saved model and thinking choices carry over: Gemini 3.8 Flash and 3.1 Pro selections move to Hydrogen and Neon, and GPT-6.1 Sol and GPT-6 Astra selections move to the new versions.
+
+- More reliable Gemini responses. When a response hits Gemini's length limit, the automatic retry now uses the model's lowest thinking level instead of Google's highest, and when Hydrogen or Neon is busy, ReaAssist offers Flash 3.6 instead.
+
+- Fixed three cases where ReaAssist's safety checks blocked a correct script: a helper function that adds an effect and returns it, requests that say not to install or delete plug-ins (including in Spanish and Portuguese), and loudness requests that give a LUFS target and a peak limit in separate sentences.
+
+- Updated ReaAssist's REAPER reference through REAPER 7.86, including take markers with a length.
+        ]]></changelog>
+        <source main="main" file="ReaAssist.lua">https://raw.githubusercontent.com/michaelbriggsaudio/mbriggs-reaper/main/ReaAssist/ReaAssist.lua?v=1.6.2</source>
+        <source main="main" file="ReaAssist_Screen_Reader_Mode.lua">https://raw.githubusercontent.com/michaelbriggsaudio/mbriggs-reaper/main/ReaAssist/ReaAssist_Screen_Reader_Mode.lua?v=1.5.0</source>
+      </version>
+    </reapack>
+  </category>
+</index>

@@ -1,0 +1,217 @@
+{
+  "version": "1.6.5",
+  "payload_ref": "07453997942983951ef26270b3edd37cb001bd88",
+  "engine": {
+    "schema": 1,
+    "delivery": "shared-v1",
+    "shared_path": "Helper-Engine/1.0.4",
+    "source_ref": "v1.6.4",
+    "source": {
+      "commit": "cb896cedc33d84cdf616948a90b081d0cbe05cdb",
+      "release": "kit-v1.0.4-prep-cb896ce",
+      "kit_sha256": "ffc2b2aec2cdc4eb88e2bc457e389f048f40d0138fe3d88aa38a01883b6f019d"
+    },
+    "descriptor": {
+      "schema": 3,
+      "version": "1.0.4",
+      "core_abi": 2,
+      "build_channel": "production",
+      "subsystems": {
+        "core": 1,
+        "client": 1,
+        "inference": 2,
+        "input_media": 1,
+        "openrouter_catalog": 1,
+        "stateless_helpers": 1
+      },
+      "protocols": [
+        "openai_responses",
+        "openrouter_responses",
+        "deepseek_responses",
+        "openai_chat_completions",
+        "openrouter_chat_completions",
+        "deepseek_chat_completions",
+        "anthropic_messages",
+        "google_generate_content",
+        "google_interactions"
+      ],
+      "inference_profiles": [
+        "custom_openai_chat_v1",
+        "custom_openai_responses_v1",
+        "local_openai_chat_v1",
+        "local_openai_responses_v1",
+        "local_openai_chat_private_v1",
+        "local_openai_responses_private_v1"
+      ],
+      "artifacts": {
+        "win-x64": {
+          "filename": "reaper_mbriggs_helper-x64.dll",
+          "sha256": "fd33477904bcccae7350d066d24d2a3f719b0c834f0a195f1ff42596e97fc4d3",
+          "signature": "signed-timestamped"
+        },
+        "win-arm64": {
+          "filename": "reaper_mbriggs_helper-arm64.dll",
+          "sha256": "4d5294a843674d13078666dd630ad98445dbad4be54e5b503e0b39b344278424",
+          "signature": "signed-timestamped"
+        },
+        "mac-arm64": {
+          "filename": "reaper_mbriggs_helper-arm64.dylib",
+          "sha256": "b505969317d9bd78e31750d57dda54e0c3def0ff8931b4798604f716f0d20905",
+          "signature": "developer-id-notarized"
+        },
+        "mac-x64": {
+          "filename": "reaper_mbriggs_helper-x86_64.dylib",
+          "sha256": "697d18516b1f261a2e984b9b4b83c28370dea51efb10b0d85dc8a3a005e5dcde",
+          "signature": "developer-id-notarized"
+        },
+        "linux-x64": {
+          "filename": "reaper_mbriggs_helper-x86_64.so",
+          "sha256": "2457ff16f0f8edc02557ebb19061b458c6f7fd9903c9d9507a9690f32bc11fbd",
+          "signature": "sha256"
+        },
+        "linux-arm64": {
+          "filename": "reaper_mbriggs_helper-aarch64.so",
+          "sha256": "f94c83ff98eb3f60ecb520e7929d2fceebce466c69b21b02e4a7e2667089516d",
+          "signature": "sha256"
+        }
+      }
+    }
+  },
+  "removed_files": [
+    "CHANGELOG.md",
+    "Resources/ReEQ/LICENSE.txt"
+  ],
+  "launchers": [
+    {
+      "name": "ReaAssist.lua",
+      "sha256": "0044b21d92eaea5e65e5a23ac778d764d0d636214444dc12f1ec4130e6119454",
+      "version": "1.6.2"
+    },
+    {
+      "name": "ReaAssist_Screen_Reader_Mode.lua",
+      "sha256": "0d884697c2be0f63db4582686574e7e747db662e9e915eab6d65072e39456074",
+      "version": "1.5.0"
+    }
+  ],
+  "files": [
+    {
+      "name": "LICENSE.txt",
+      "sha256": "3522334324884eebbb9bf12d2cd181ea3fd10c5dd971a977cbf60a392dc37ffa"
+    },
+    {
+      "name": "README.md",
+      "sha256": "e4f9a9b58efee7278efabb313354c6362c20d6197251405cae32a7730eb87f11"
+    },
+    {
+      "name": "ReaAssist.lua",
+      "sha256": "1e0a1b2b2751ac1bca6512c9ad147131cf35acde180f2f8a51b243e446f61068",
+      "critical": true
+    },
+    {
+      "name": "ReaAssist_Screen_Reader_Mode.lua",
+      "sha256": "dd268395b67e8303e0750ed69fa7271c0cce956756841644cda731fd25c77b05"
+    },
+    {
+      "name": "Resources/API_Ref.md",
+      "sha256": "ed4563528ceaae85262305b1e937ae514e3968cd8eca7b89b79bcfbfd76a4e54",
+      "critical": true
+    },
+    {
+      "name": "Resources/CodeRuntime.lua",
+      "sha256": "932e9a83cd207d72d584385f5c167f2c88e3c948520eeae7804a69f447b79692",
+      "critical": true
+    },
+    {
+      "name": "Resources/Context.lua",
+      "sha256": "96747a14dfb8c53f03a541fd6e43215b4f6cceee963b5859838349172ed592e7",
+      "critical": true
+    },
+    {
+      "name": "Resources/Diag.lua",
+      "sha256": "c07459060fa368e8ce060b21ef7ca6636dba9d909af02db6e631084fedc61fa0",
+      "critical": true
+    },
+    {
+      "name": "Resources/Engine.lua",
+      "sha256": "ffc2b2aec2cdc4eb88e2bc457e389f048f40d0138fe3d88aa38a01883b6f019d",
+      "critical": true
+    },
+    {
+      "name": "Resources/I18N.lua",
+      "sha256": "d775bb19a9236a1d2200f7a13cc4fd84fa9c3a472817f4952b6e68c39b1d8d74",
+      "critical": true
+    },
+    {
+      "name": "Resources/Plugin_Pack.md",
+      "sha256": "c77e90ab6c55ed1a32b92525d8d69e383f62ecfbec9ac17d3412351871c1bfb5"
+    },
+    {
+      "name": "Resources/Prompts.md",
+      "sha256": "a7a5f2056d76280e58fbc1056e20b7ea3546038f40e73ad0d2d59c2164dbec20",
+      "critical": true
+    },
+    {
+      "name": "Resources/ReEQ/Dependencies/firhalfband.jsfx-inc",
+      "sha256": "803138717878e9fe1bc546ccbc033614c0637b6c0d66018486d498f43b0d2ec0"
+    },
+    {
+      "name": "Resources/ReEQ/Dependencies/spectrum.jsfx-inc",
+      "sha256": "caa388dd5df5c8c85120f8a16e78016e2628bea7106bfe4fd1573fc6c2c43b9e"
+    },
+    {
+      "name": "Resources/ReEQ/Dependencies/svf_filter.jsfx-inc",
+      "sha256": "e1162241f9097a3a866b9db692733fd2aa059b1c793ee4190c581670880e81bd"
+    },
+    {
+      "name": "Resources/ReEQ/ReEQ.jsfx",
+      "sha256": "f32d3fa5c30b934cd0f1707d61d795f3d0a8f8eba505d0d52782a67e76bb4a9e"
+    },
+    {
+      "name": "Resources/Reaper_Recent_Changes.md",
+      "sha256": "f44c871531389420a69063a284d36111d30a85846bfdea2d2d429d9ece9478c9"
+    },
+    {
+      "name": "Resources/Relaunch.lua",
+      "sha256": "12bef0cbf402b2febfc8609e775f89fd947103f7e1bdfc0b58589bbfa19bec26",
+      "critical": true
+    },
+    {
+      "name": "Resources/System_Prompt.md",
+      "sha256": "a5b5ddabedfddda66a4cf53a15b8f6b3360a1ab91038209297b57863cd216bc3",
+      "critical": true
+    },
+    {
+      "name": "Resources/UI.lua",
+      "sha256": "b4ac986d34995b7ec2697b4bc94525ea759ba4c0a02fbceefd45d4e82eb79a7b",
+      "critical": true
+    },
+    {
+      "name": "Resources/fonts/Inter_18pt-Bold.ttf",
+      "sha256": "30a5c45ec23a594af2effe8d3b589ad22c2dede27441050a1604d00ff82fd0dc"
+    },
+    {
+      "name": "Resources/fonts/Inter_18pt-Light.ttf",
+      "sha256": "f0e82b52327efcb68e1b181019ad81d6773bc5ee2addb0b3588d5712740054cd"
+    },
+    {
+      "name": "Resources/fonts/Inter_18pt-Regular.ttf",
+      "sha256": "3e5f90a0138b38de4cf4d779ad78391974ea1df776b9164842bdcbb60ce383c5"
+    },
+    {
+      "name": "Resources/fonts/Inter_18pt-SemiBold.ttf",
+      "sha256": "a8b276e25bb13dfa39cface35cc92aff9a7d5f1b96143f0df8c66351ccfed2a4"
+    },
+    {
+      "name": "Resources/fonts/JetBrainsMono-Medium.ttf",
+      "sha256": "23d57b8a635d023c3717a9c7ac1721199d0f8c6fe4b06d4d5ba3af2170fcbaa2"
+    },
+    {
+      "name": "Resources/fonts/JetBrainsMono-Regular.ttf",
+      "sha256": "b6b1ff4ddefe36d7f2a6174e1d001cab374e594519ee9049af028d577b64c5f5"
+    },
+    {
+      "name": "Resources/fonts/lucide.ttf",
+      "sha256": "008e877bcb61dcefec75161793df2e1a872f9ec1bd23d97824a1a274c583e294"
+    }
+  ]
+}

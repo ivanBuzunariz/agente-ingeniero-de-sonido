@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ReaAssistant Pro — Linux + REAPER</title>
+  <meta name="description" content="Agente autónomo de producción, composición MIDI, edición vocal, mezcla Top-Down y mastering para REAPER en Linux." />
+  <style>
+    :root {
+      --bg: #0c0e12;
+      --panel: #131720;
+      --panel-2: #191f2c;
+      --border: #263042;
+      --text: #e6ecf5;
+      --muted: #93a1b7;
+      --accent: #38bdf8;
+      --accent-2: #10b981;
+      --warn: #f59e0b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+    }
+    header {
+      padding: 20px 28px;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, #131823 0%, #0c0e12 100%);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+    }
+    .brand p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+    }
+    .tab {
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--muted);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .tab.active {
+      background: var(--panel-2);
+      color: var(--text);
+      border-color: var(--accent);
+    }
+    main {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 22px 24px 40px;
+    }
+    .view { display: none; }
+    .view.active { display: block; }
+    .explorer {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      gap: 18px;
+      min-height: 70vh;
+    }
+    @media (max-width: 860px) {
+      .explorer { grid-template-columns: 1fr; }
+    }
+    .sidebar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .file-btn {
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 10px 12px;
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .file-btn:hover { background: var(--panel-2); }
+    .file-btn.active {
+      background: var(--panel-2);
+      border-color: var(--accent);
+    }
+    .file-name { font-family: var(--mono); font-size: 13px; font-weight: 600; }
+    .file-meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+    .viewer {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .viewer-bar {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-2);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .viewer-path {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--accent);
+    }
+    .actions { display: flex; gap: 8px; }
+    .btn {
+      border: 1px solid var(--border);
+      background: #1d2535;
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.primary { background: #0f3a4e; border-color: var(--accent); }
+    pre {
+      margin: 0;
+      padding: 16px;
+      overflow: auto;
+      max-height: 70vh;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #dbe6f5;
+      white-space: pre;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+    .card ol, .card ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13.5px;
+      color: #cbd5e1;
+    }
+    .card li { margin-bottom: 8px; }
+    code {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--panel-2);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #7dd3fc;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 8px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>ReaAssistant Pro — Linux + REAPER</h1>
+      <p>Fork aislado de producción, composición MIDI, edición vocal, mezcla Top-Down y mastering espectral</p>
+    </div>
+    <div class="tabs">
+      <button class="tab active" data-tab="files">Archivos del Proyecto</button>
+      <button class="tab" data-tab="guide">Guía de Instalación y Prueba</button>
+      <button class="tab" data-tab="manual">Criterios del Manual</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-files" class="view active">
+      <div class="explorer">
+        <div class="sidebar" id="file-list"></div>
+        <div class="viewer">
+          <div class="viewer-bar">
+            <span class="viewer-path" id="viewer-path">Cargando...</span>
+            <div class="actions">
+              <button class="btn primary" id="copy-btn">Copiar código</button>
+              <a class="btn" id="dl-btn" href="#">Descargar</a>
+            </div>
+          </div>
+          <pre id="code-view">Selecciona un archivo de la izquierda...</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-guide" class="view">
+      <div class="grid">
+        <div class="card">
+          <h2>1. Instalar entorno Python (.venv)</h2>
+          <ol>
+            <li>Copia la carpeta <code>ReaAssist/</code> completa en tu ruta de scripts de REAPER en Linux (ej. <code>~/.config/REAPER/Scripts/ReaAssistant_Pro/</code>).</li>
+            <li>Abre una terminal en esa carpeta y ejecuta: <code>chmod +x setup.sh && ./setup.sh</code></li>
+            <li>Comprueba que la autoprueba en <code>/dev/shm</code> devuelve el JSON en menos de <code>500 ms</code>.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h2>2. Cargar lanzador aislado en REAPER</h2>
+          <ol>
+            <li>En REAPER abre <code>Actions → Show Action List → New action → Load ReaScript...</code></li>
+            <li>Selecciona <code>ReaAssistant_Pro.lua</code> (no colisiona con ReaAssist original; usa namespace aislado <code>reaassistant_pro</code>).</li>
+            <li>Ejecuta el script e introduce tu clave de Gemini en Ajustes.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h2>3. Probar Composición + Mezcla Vocal Top-Down</h2>
+          <ol>
+            <li>Elige tu género en la barra Pro (<code>Auto / Pop / Reggaeton / Trap / Rock</code>).</li>
+            <li>Pide: <em>"Crea los 4 buses de grupo, inserta Clipper + Limitador en el Master y compón una base MIDI de 8 compases en Do menor a 94 BPM"</em>.</li>
+            <li>Importa o graba tu voz, marca un <em>Time Selection</em> y pulsa <code>Analizar Audio</code> o pide aplicar la cadena vocal de 5 pasos con reverb sidechain 3/4 y verificación automática (máx. 3 ciclos).</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-manual" class="view">
+      <div class="grid">
+        <div class="card">
+          <h2>7 Bandas del Equilibrio Frecuencial</h2>
+          <table>
+            <thead><tr><th>Banda</th><th>Rango</th><th>Rol</th></tr></thead>
+            <tbody>
+              <tr><td><code>sub_bass</code></td><td>20 – 60 Hz</td><td>Subgrave / 808</td></tr>
+              <tr><td><code>bass_punch</code></td><td>60 – 150 Hz</td><td>Pegada de kick y bajo</td></tr>
+              <tr><td><code>mud_boxiness</code></td><td>200 – 500 Hz</td><td>Frecuencias taponadoras</td></tr>
+              <tr><td><code>vocal_presence</code></td><td>500 – 2000 Hz</td><td>Armónicos protagonistas</td></tr>
+              <tr><td><code>clarity_bite</code></td><td>2000 – 6000 Hz</td><td>Claridad y ataque</td></tr>
+              <tr><td><code>sibilance</code></td><td>6000 – 10000 Hz</td><td>Control De-Esser (-15 dB)</td></tr>
+              <tr><td><code>air</code></td><td>10000 – 20000 Hz</td><td>Luz y aire hi-fi</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h2>Objetivos LUFS y Fase por Género</h2>
+          <table>
+            <thead><tr><th>Género</th><th>LUFS</th><th>Subgraves</th></tr></thead>
+            <tbody>
+              <tr><td>Pop Comercial</td><td>-8 a -10</td><td>-10 dB</td></tr>
+              <tr><td>Reggaetón / Urbano</td><td>-6 a -8</td><td>-10 dB</td></tr>
+              <tr><td>Trap / Rap</td><td>-6 a -8</td><td>hasta -5 dB</td></tr>
+              <tr><td>Rock / Acústico</td><td>-9 a -11</td><td>-15 dB</td></tr>
+            </tbody>
+          </table>
+          <ul style="margin-top:12px;">
+            <li>Techo True Peak: <code>-0.3 a -1.0 dBTP</code> (Limitador 4x OS).</li>
+            <li>Correlación subgraves &lt; 130 Hz: <code>&gt;= 0.85</code> (Monomaker M/S).</li>
+            <li>Reverb vocal: <code>200 Hz – 6 kHz</code> + Sidechain <code>I_NCHAN = 4</code> / <code>I_DSTCHAN = 2</code>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentCode = '';
+    const listEl = document.getElementById('file-list');
+    const codeEl = document.getElementById('code-view');
+    const pathEl = document.getElementById('viewer-path');
+    const copyBtn = document.getElementById('copy-btn');
+    const dlBtn = document.getElementById('dl-btn');
+
+    document.querySelectorAll('.tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+        document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('view-' + btn.dataset.tab).classList.add('active');
+      });
+    });
+
+    async function openFile(id) {
+      document.querySelectorAll('.file-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.id === id);
+      });
+      codeEl.textContent = 'Cargando archivo...';
+      const res = await fetch('/api/file?id=' + encodeURIComponent(id));
+      const data = await res.json();
+      if (!data.ok) {
+        codeEl.textContent = data.error || 'Error al cargar';
+        return;
+      }
+      currentCode = data.content;
+      pathEl.textContent = data.file.rel;
+      codeEl.textContent = data.content;
+      dlBtn.href = '/api/file?id=' + encodeURIComponent(id) + '&download=1';
+    }
+
+    copyBtn.addEventListener('click', async () => {
+      if (!currentCode) return;
+      try {
+        await navigator.clipboard.writeText(currentCode);
+        copyBtn.textContent = 'Copiado';
+        setTimeout(() => (copyBtn.textContent = 'Copiar código'), 1400);
+      } catch {
+        copyBtn.textContent = 'Selecciona y copia';
+        setTimeout(() => (copyBtn.textContent = 'Copiar código'), 1800);
+      }
+    });
+
+    (async () => {
+      const res = await fetch('/api/files');
+      const data = await res.json();
+      if (!data.ok) return;
+      listEl.innerHTML = '';
+      data.files.forEach((f, idx) => {
+        const b = document.createElement('button');
+        b.className = 'file-btn';
+        b.dataset.id = f.id;
+        b.innerHTML = `<span class="file-name">${f.id}</span><span class="file-meta"><span>${f.tag}</span><span>${f.lines} L</span></span>`;
+        b.addEventListener('click', () => openFile(f.id));
+        listEl.appendChild(b);
+        if (idx === 0) openFile(f.id);
+      });
+    })();
+  </script>
+</body>
+</html>
