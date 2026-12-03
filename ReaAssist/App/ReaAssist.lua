@@ -7557,7 +7557,7 @@ end)
 -- ~= "0" pattern: default ON for a fresh install (empty ExtState returns "")
 -- == "1" pattern: default OFF for a fresh install
 prefs = {
-  auto_run         = reaper.GetExtState(CFG.EXT_NS, "auto_run")         == "1",  -- default off
+  auto_run         = reaper.GetExtState(CFG.EXT_NS, "auto_run")         ~= "0",  -- default on in ReaAssistant Pro
   auto_backup      = reaper.GetExtState(CFG.EXT_NS, "auto_backup")      ~= "0",  -- default on
   show_details     = reaper.GetExtState(CFG.EXT_NS, "show_details")     == "1",  -- default off
   custom_instructions_enabled = reaper.GetExtState(CFG.EXT_NS, "custom_instructions_enabled") == "1", -- default off
